@@ -27,6 +27,7 @@ import random
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import cv2
@@ -264,6 +265,11 @@ class Page:
         if fonts and self.case.get("fonts"):
             self.drawer = Drawer([Font(find_font(f["file"], self.dir), f["size"], f["vs"], f["delta"])
                                   for f in self.case["fonts"]], mirror=self.ltr)
+
+    def setup(self):
+        """Marks everything a verdict depends on besides the wording, so an outdated one can be told apart."""
+        keys = "lines", "fonts", "trace", "mirrored", "direction", "ink_level"
+        return zlib.crc32(json.dumps([self.case.get(k) for k in keys]).encode())
 
     def _prepare(self):
         img = self.img
@@ -984,7 +990,8 @@ def judge(own, elsewhere, unrelated, shuffled):
     return "NOT supported"
 
 
-def evaluate(page, item, sentences, rng, shuffles=12):
+def evaluate(page, item, sentences, shuffles=12):
+    rng = random.Random(5)              # its own for each phrase, so other rows in the file change nothing
     lim = dict(right=item.get("right"), left=item.get("left"))
     anywhere = item["line"] == "?"
     if anywhere:                        # the rivals then get the same freedom to pick a line
@@ -1022,6 +1029,7 @@ def evaluate(page, item, sentences, rng, shuffles=12):
                best_unrelated=round(u, 1), best_shuffled=round(max(shuf), 1) if shuf else None)
     res["verdict"] = judge(own[0], b, u, res["best_shuffled"])
     res["marked"] = " ".join(w if s >= 10 else f"[{w}]" for w, _, _, s in own[2])
+    res["setup"] = page.setup()
     return res
 
 
@@ -1035,12 +1043,12 @@ def cmd_test(a):
     sentences = [s for s in sentences if all(page.drawer.fonts[0].covers(w) for w in s.split())]
     if not sentences:
         sys.exit(tr("No control sentences in this script. Pass a file of ordinary sentences with --controls", "لا توجد جمل مقارنة بهذه الكتابة. حدّد ملف جمل عادية بالخيار --controls"))
-    rng, out = random.Random(5), []
+    out = []
     if UI == "en":
         print("line     points | same words    unrelated   same words | verdict")
         print("                | other lines   sentences   shuffled   |")
     for it in items:
-        r = evaluate(page, it, sentences, rng)
+        r = evaluate(page, it, sentences)
         if r is None:
             print(tr(f"{it['line']:<8} doesn't fit in the space given: {it['text']}", f"لا تتسع المساحة لهذه العبارة: {it['text']}"))
             continue
@@ -1259,6 +1267,8 @@ def draw_reading(font, words, width, height, base, x0):
 def cmd_picture(a):
     page = Page(a.work)
     res = json.loads((page.dir / a.results).read_text("utf-8-sig"))
+    if any(r.get("setup") != page.setup() for r in res):
+        sys.exit(tr(f"{a.results} is older than the current lines or fonts. Run test again first", f"نتائج الملف {a.results} أقدم من الأسطر أو الخطوط الحالية. أعد تنفيذ خطوة test أولاً"))
     if a.supported_only:
         res = [r for r in res if r["verdict"] == "SUPPORTED"]
     if not res:
