@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import argparse
 import functools
+import io
 import json
 import os
 import random
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import cv2
@@ -65,6 +67,7 @@ def verdict_name(v):
 LETTER = 28.5
 UP, DOWN, PAD = 28, 16, 6            # window rows above/below the baseline, side padding
 ROWS = UP + DOWN
+MAX_ENLARGE = 3.                     # beyond this the letter size was misread; good photos needed up to 2.9
 BLUR = 1.5                           # softness of the drawn wording (half-resolution pixels)
 STRETCH = ((1.0, 0.0), (0.94, 0.5), (1.06, 0.5))   # word widths tried, and their penalty
 CHANNELS = np.array([.2, .5, .3], np.float32)      # blue, green, red weights
@@ -88,7 +91,7 @@ def write_image(path, img):
 
 
 def load_case(folder):
-    return json.loads((Path(folder) / "case.json").read_text("utf-8"))
+    return json.loads((Path(folder) / "case.json").read_text("utf-8-sig"))
 
 
 def save_case(folder, case):
@@ -96,6 +99,15 @@ def save_case(folder, case):
 
 
 # ------------------------------------------------------------------ drawing words
+MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")      # Arabic vowel marks and stretching line
+NUMBERS = re.compile(r"\d+(?:[.,/:\u066b\u066c]\d+)*|\D+")   # splits text into numbers and the rest
+
+
+def core(word):
+    """The word without the punctuation around it."""
+    return word.strip("().,\u060c:;\u061b\u00ab\u00bb\"'!?\u061f") or word
+
+
 class Font:
     """Shapes text with HarfBuzz and draws it with FreeType, with adjustable letter widths."""
     REF = 64
@@ -104,21 +116,27 @@ class Font:
         self.path = Path(path)
         self.size, self.vs = float(size), float(vs)
         self.delta = {int(k): float(v) for k, v in (delta or {}).items()}
-        self.face = freetype.Face(str(self.path))
+        data = self.path.read_bytes()          # both libraries fail on non-English paths on Windows
+        self.face = freetype.Face(io.BytesIO(data))
         self.face.set_char_size(self.REF * 64)
         self.upm = self.face.units_per_EM
-        self.hb = hb.Font(hb.Face(hb.Blob.from_file_path(str(self.path))))
+        self.hb = hb.Font(hb.Face(hb.Blob(data)))
         self.shape = functools.lru_cache(maxsize=60000)(self._shape)
         self._bitmaps = {}
 
     def _shape(self, text):
-        buf = hb.Buffer()
-        buf.add_str(text)
-        buf.guess_segment_properties()
-        hb.shape(self.hb, buf)
-        u = self.upm
-        return tuple((i.codepoint, p.x_advance / u, p.x_offset / u, p.y_offset / u)
-                     for i, p in zip(buf.glyph_infos, buf.glyph_positions))
+        # numbers inside right-to-left text still run left to right, so they are shaped apart
+        rtl, out, u = re.search("[\u0590-\u08ff]", text), [], self.upm
+        for part in reversed(NUMBERS.findall(text)) if rtl else [text]:
+            buf = hb.Buffer()
+            buf.add_str(part)
+            buf.guess_segment_properties()
+            if rtl:
+                buf.direction = "ltr" if part[0].isdigit() else "rtl"
+            hb.shape(self.hb, buf)
+            out += [(i.codepoint, p.x_advance / u, p.x_offset / u, p.y_offset / u)
+                    for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+        return tuple(out)
 
     def covers(self, text):
         return all(g for g, *_ in self.shape(text))
@@ -177,8 +195,10 @@ class Font:
                 return 2.0 * top
         return self.size * .6
 
-    def to_json(self):
-        return dict(file=self.path.name, size=round(self.size, 3), vs=round(self.vs, 3),
+    def to_json(self, folder):
+        path = self.path.resolve()          # a font from elsewhere is only found again by its full path
+        near = path.parent in (Path(folder).resolve(), ASSETS / "fonts")
+        return dict(file=path.name if near else str(path), size=round(self.size, 3), vs=round(self.vs, 3),
                     delta={str(k): round(v, 4) for k, v in self.delta.items() if v})
 
 
@@ -199,10 +219,15 @@ class Drawer:
         """Mean width at half resolution."""
         return float(np.mean([f.width(text) for f in self.fonts])) * .5
 
+    def able(self, word):
+        """The fonts that have every character of a word."""
+        return [f for f in self.fonts if f.covers(word)]
+
     def templates(self, text):
-        widths = [f.width(text) * .5 for f in self.fonts]
+        fonts = self.able(text) or self.fonts
+        widths = [f.width(text) * .5 for f in fonts]
         mean = float(np.mean(widths))
-        pics = [f.draw(text) for f in self.fonts]
+        pics = [f.draw(text) for f in fonts]
         out = []
         for stretch, _ in STRETCH:
             w = mean * stretch
@@ -262,6 +287,11 @@ class Page:
         if fonts and self.case.get("fonts"):
             self.drawer = Drawer([Font(find_font(f["file"], self.dir), f["size"], f["vs"], f["delta"])
                                   for f in self.case["fonts"]], mirror=self.ltr)
+
+    def setup(self):
+        """Marks everything a verdict depends on besides the wording, so an outdated one can be told apart."""
+        keys = "lines", "fonts", "trace", "mirrored", "direction", "ink_level"
+        return zlib.crc32(json.dumps([self.case.get(k) for k in keys]).encode())
 
     def _prepare(self):
         img = self.img
@@ -323,8 +353,7 @@ class Page:
         if (text, line) not in self.cache:
             if not hasattr(self, "_win"):
                 self._win = {k: self.window(b) for k, b in self.lines.items()}
-            core = text.strip("().,\u060c:;\u061b\u00ab\u00bb\"'!?\u061f") or text
-            tm = self.drawer.templates(core)
+            tm = self.drawer.templates(core(text))
             res = self.correlate([t for _, t in tm], list(self._win.values()))
             for (cov, vt), name in zip(res, self._win):
                 out = []
@@ -354,6 +383,8 @@ class Page:
             return max(a, 0), min(b, size - 1)
         r_ok = span(right) if right else (0, size - 1)
         l_ok = span(left) if left else (0, size - 1)
+        if r_ok[0] > r_ok[1] or l_ok[0] > l_ok[1]:      # limits beside the page
+            return None
         # One row per candidate spacing. e[g, r]: best total so far if the next word starts at column r.
         e = np.full((len(gaps), size), -1e9, np.float32)
         e[:, r_ok[0]:r_ok[1] + 1] = 0
@@ -420,13 +451,14 @@ class Language:
         extra, seqs = [], []
         self.index = {w: i for i, w in enumerate(self.words)}
         for s in bias or []:
-            seq = re.findall(r"\w+", s)
+            seq = re.findall(r"\w+", MARKS.sub("", s))
             for w in seq:
                 if w not in self.index:
                     self.index[w] = len(self.words)
                     self.words.append(w)
                     extra.append(w)
-            seqs.append([self.index[w] for w in seq])
+            if seq:
+                seqs.append([self.index[w] for w in seq])
         self.p1 = np.full(len(self.words), 3e-8)
         self.p1[1:self.size] = self.uni[1:self.size] / self.uni.sum()
         self.b1, self.b2, self.b3 = np.zeros(len(self.words)), {}, {}
@@ -476,7 +508,7 @@ class Language:
         return np.log(p + 1e-12)
 
     def ids(self, text):
-        return [self.index.get(w, len(self.words) - 1) for w in text.split()]
+        return [self.index.get(w, len(self.words) - 1) for w in MARKS.sub("", text).split()]
 
 
 def language_for(case, bias=None):
@@ -692,7 +724,8 @@ def fit_widths(font, data, lam=150.):
     co = np.linalg.lstsq(p[keep], y[keep], rcond=None)[0]
     z, r = x[keep] * co[0], y[keep] - p[keep] @ co
     d = np.linalg.solve(z.T @ z / 9 + lam * np.eye(len(ids)), z.T @ r / 9)
-    font.size, font.delta = float(co[0]), {g: float(np.clip(d[i], -.4, .5)) for g, i in ix.items()}
+    # misread front lines can give a size of zero or less, which can't be drawn
+    font.size, font.delta = max(float(co[0]), 1.), {g: float(np.clip(d[i], -.4, .5)) for g, i in ix.items()}
     font.changed()
 
 
@@ -808,13 +841,21 @@ def cmd_fontfit(a):
         fit_widths(f, [(w, e) for w, e, _ in data])
         ranked.append((np.mean([likeness(f, w, crop(page, b, *e)) for w, e, b in data]), f))
     ranked.sort(key=lambda t: -t[0])
-    k = LETTER / ranked[0][1].letter_height()
+    tall = ranked[0][1].letter_height()
+    k = LETTER / max(tall, .1)
+    total = k * case.get("enlarged", 1.)            # counted over repeated runs
+    if total > MAX_ENLARGE:
+        sys.exit(tr(f"The front letters measure only {tall:.0f} px, too small to be right. If the page was photographed at an angle, or with a lot around it, "
+                    "run clean again with --corners. Otherwise check the F numbers and the words in the text file",
+                    f"قيس ارتفاع حروف الوجه الأمامي بمقدار {tall:.0f} بكسل فقط، وهذا أصغر من المعقول. إذا صُوّرت الصفحة بزاوية أو ظهر حولها فراغ كبير "
+                    "فأعد تنفيذ clean مع تحديد زوايا الصفحة بالخيار --corners، وإلا فراجع أرقام الأسطر F وكلماتها في ملف النص"))
     img = page.img
     if abs(k - 1) > .04:
         img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
         rows = [(b * k, t) for b, t in rows]
         case["front_bands"] = {n: v * k for n, v in case.get("front_bands", {}).items()}
         write_image(page.dir / "page.png", np.clip(img, 0, 255).astype(np.uint8))
+        case["enlarged"] = round(total, 3)
         case.pop("lines", None)
         save_case(a.work, case)
         page = Page(a.work, fonts=False)
@@ -861,7 +902,7 @@ def cmd_fontfit(a):
         print(tr(f"  {f.path.name:<48} likeness to the front print {s:.3f}", f"التشابه {s:.3f}  {f.path.stem}"), flush=True)
     done.sort(key=lambda t: -t[0])
     keep = [f for s, f in done[:a.keep] if s > done[0][0] - .08]
-    case["fonts"] = [f.to_json() for f in keep]
+    case["fonts"] = [f.to_json(a.work) for f in keep]
     case["front_text"] = [[round(b, 1), t] for b, t in rows]
     save_case(a.work, case)
     write_image(page.dir / "enhanced.png", enhanced(page))
@@ -875,7 +916,7 @@ def common_words(page, lang, n=70, lo=22, hi=75):
         pool = [w for w in lang.words[1:700] if len(w) > 1]
     front = [w.strip("().,\u060c:;") for _, t in page.case.get("front_text", []) for w in t.split()]
     pool = list(dict.fromkeys(pool + [w for w in front if len(w) > 2]))
-    pool = [w for w in pool if lo <= page.drawer.width(w) <= hi]
+    pool = [w for w in pool if page.drawer.able(w) and lo <= page.drawer.width(w) <= hi]
     random.Random(1).shuffle(pool)
     return pool[:n]
 
@@ -943,7 +984,9 @@ def cmd_lines(a):
     ratio = both[way][2] / max(both[not way][2], 1e-6)
     where = (tr("on the BACK of this sheet (mirrored)", "على ظهر الورقة نفسها") if way else
              tr("on a SEPARATE sheet, the same way round", "على ورقة أخرى منفصلة"))
-    if ratio > 1.08:
+    if ratio < 1 / 1.08:                # only with --side
+        print(tr(f"The trace fits the other way round better. Going with your choice: {where}", f"الأثر أقرب إلى الاتجاه الآخر. الافتراض حسب اختيارك: {where}"))
+    elif ratio > 1.08:
         sure = tr("clearly", "بوضوح") if ratio > 1.25 else tr("probably", "على الأرجح")
         print(tr(f"The hidden text is {sure} {where}", f"النص المخفي {where} ({sure})"))
     else:
@@ -1017,13 +1060,15 @@ def parse_phrases(path, lines):
     for row in Path(path).read_text("utf-8-sig").splitlines():
         if not row.strip() or row.lstrip().startswith("#"):
             continue
-        m = re.match(r"\s*([\w-]+|\?)((?:\s+(?:right|left)=\d+(?:-\d+)?)*)\s*:\s*(.+)", row)
+        m = re.match(r"\s*([\w-]+|\?)((?:\s+(?:right|left)=\d+(?:-\d+)?)*)\s*:\s*(\S.*)", row)
         if not m or (m.group(1) != "?" and m.group(1) not in lines):
             sys.exit(tr(f"Can't use this row (line names: {', '.join(lines)}, or ? for any line):\n  {row}", f"سطر غير صالح (أسماء الأسطر: {', '.join(lines)}، أو ? لأي سطر):\n  {row}"))
         lim = {}
         for k, x, y in re.findall(r"(right|left)=(\d+)(?:-(\d+))?", m.group(2)):
             lim[k] = (int(x), int(y)) if y else (int(x) - 12, int(x) + 12)
         out.append(dict(line=m.group(1), text=m.group(3).strip(), **lim))
+    if not out:
+        sys.exit(tr(f"No phrases in {path}", f"لا توجد عبارات في الملف: {path}"))
     return out
 
 
@@ -1038,7 +1083,8 @@ def judge(own, elsewhere, unrelated, shuffled):
     return "NOT supported"
 
 
-def evaluate(page, item, sentences, rng, shuffles=12):
+def evaluate(page, item, sentences, shuffles=12):
+    rng = random.Random(5)              # its own for each phrase, so other rows in the file change nothing
     lim = dict(right=item.get("right"), left=item.get("left"))
     anywhere = item["line"] == "?"
     if anywhere:                        # the rivals then get the same freedom to pick a line
@@ -1076,6 +1122,7 @@ def evaluate(page, item, sentences, rng, shuffles=12):
                best_unrelated=round(u, 1), best_shuffled=round(max(shuf), 1) if shuf else None)
     res["verdict"] = judge(own[0], b, u, res["best_shuffled"])
     res["marked"] = " ".join(w if s >= 10 else f"[{w}]" for w, _, _, s in own[2])
+    res["setup"] = page.setup()
     return res
 
 
@@ -1089,12 +1136,17 @@ def cmd_test(a):
     sentences = [s for s in sentences if all(page.drawer.fonts[0].covers(w) for w in s.split())]
     if not sentences:
         sys.exit(tr("No control sentences in this script. Pass a file of ordinary sentences with --controls", "لا توجد جمل مقارنة بهذه الكتابة. حدّد ملف جمل عادية بالخيار --controls"))
-    rng, out = random.Random(5), []
+    out = []
     if UI == "en":
         print("line     points | same words    unrelated   same words | verdict")
         print("                | other lines   sentences   shuffled   |")
     for it in items:
-        r = evaluate(page, it, sentences, rng)
+        lost = [w for w in it["text"].split() if not page.drawer.able(core(w))]
+        if lost:
+            print(tr(f"{it['line']:<8} NOT tested, the fonts lack characters of: {' '.join(lost)}   Leave them out, or give fontfit a font that has them",
+                     f"السطر {it['line']}: لم تُختبر العبارة، فالخطوط المستخدمة تنقصها حروف أو أرقام في: {' '.join(lost)}. احذفها أو حدّد لخطوة fontfit خطاً يحتويها"))
+            continue
+        r = evaluate(page, it, sentences)
         if r is None:
             print(tr(f"{it['line']:<8} doesn't fit in the space given: {it['text']}", f"لا تتسع المساحة لهذه العبارة: {it['text']}"))
             continue
@@ -1114,8 +1166,19 @@ def cmd_test(a):
 
 
 # ------------------------------------------------------------------ command: words
+def check_line(page, a):
+    """Stop early when the line or its limits can't be used."""
+    if not page.lines or page.drawer is None:
+        sys.exit(tr("Run fontfit and lines first", "نفّذ خطوتي fontfit وlines أولاً"))
+    if a.line not in page.lines:
+        sys.exit(tr(f"No line {a.line}. Line names: {', '.join(page.lines)}", f"لا يوجد سطر باسم {a.line}. أسماء الأسطر: {', '.join(page.lines)}"))
+    if any(x is not None and not 0 <= x <= page.w * 2 for x in (a.right, a.left)):
+        sys.exit(tr(f"--right and --left must be between 0 and {page.w * 2}", f"يجب أن تكون قيمتا --right و--left بين 0 و{page.w * 2}"))
+
+
 def cmd_words(a):
     page = Page(a.work)
+    check_line(page, a)
     lang = language_for(page.case)
     if lang is None:
         sys.exit(tr("This needs a word list. See build_words.py", "هذه الخطوة تحتاج إلى قائمة كلمات. راجع build_words.py"))
@@ -1123,8 +1186,9 @@ def cmd_words(a):
     want = r - l
     if want < 6:
         sys.exit(tr("--right must be where reading starts and --left where it ends",
-                    "يجب أن يكون --right موضع بداية الكلمة و--left موضع نهايتها") if not page.ltr else
-                 "For left-to-right text give --right as the start edge and --left as the end edge")
+                    "يجب أن يكون --right موضع بداية الكلمة و--left موضع نهايتها") if not page.flipped else
+                 tr("Reading runs from left to right on this page: --right must be its start and --left its end",
+                    "اتجاه القراءة في هذه الصفحة من اليسار إلى اليمين: اجعل --right موضع البداية و--left موضع النهاية"))
     before = [0, 0] + (lang.ids(a.before) if a.before else [])
     res = []
     win = [page.window(page.lines[a.line])]
@@ -1267,12 +1331,13 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
 
 def cmd_read(a):
     page = Page(a.work)
+    check_line(page, a)
     bias = Path(a.phrases).read_text("utf-8-sig").splitlines() if a.phrases else None
     lang = language_for(page.case, bias)
     if lang is None:
         sys.exit(tr("This needs a word list. See build_words.py", "هذه الخطوة تحتاج إلى قائمة كلمات. راجع build_words.py"))
     m = page.case.get("margins", [60, page.w * 2 - 60])
-    first, last = (m[1], m[0]) if not page.ltr else (m[0], m[1])
+    first, last = (m[0], m[1]) if page.flipped else (m[1], m[0])
     start = page.col(a.right if a.right is not None else first)
     stop = page.col(a.left if a.left is not None else last)
     pool = [i for i in range(1, min(a.vocab, lang.size))] + list(range(lang.size, len(lang.words)))
@@ -1311,7 +1376,9 @@ def draw_reading(font, words, width, height, base, x0):
 
 def cmd_picture(a):
     page = Page(a.work)
-    res = json.loads((page.dir / a.results).read_text("utf-8"))
+    res = json.loads((page.dir / a.results).read_text("utf-8-sig"))
+    if any(r.get("setup") != page.setup() for r in res):
+        sys.exit(tr(f"{a.results} is older than the current lines or fonts. Run test again first", f"نتائج الملف {a.results} أقدم من الأسطر أو الخطوط الحالية. أعد تنفيذ خطوة test أولاً"))
     if a.supported_only:
         res = [r for r in res if r["verdict"] == "SUPPORTED"]
     if not res:
