@@ -1067,8 +1067,9 @@ def cmd_words(a):
     want = r - l
     if want < 6:
         sys.exit(tr("--right must be where reading starts and --left where it ends",
-                    "يجب أن يكون --right موضع بداية الكلمة و--left موضع نهايتها") if not page.ltr else
-                 "For left-to-right text give --right as the start edge and --left as the end edge")
+                    "يجب أن يكون --right موضع بداية الكلمة و--left موضع نهايتها") if not page.flipped else
+                 tr("Reading runs from left to right on this page: --right must be its start and --left its end",
+                    "اتجاه القراءة في هذه الصفحة من اليسار إلى اليمين: اجعل --right موضع البداية و--left موضع النهاية"))
     before = [0, 0] + (lang.ids(a.before) if a.before else [])
     res = []
     win = [page.window(page.lines[a.line])]
@@ -1216,7 +1217,7 @@ def cmd_read(a):
     if lang is None:
         sys.exit(tr("This needs a word list. See build_words.py", "هذه الخطوة تحتاج إلى قائمة كلمات. راجع build_words.py"))
     m = page.case.get("margins", [60, page.w * 2 - 60])
-    first, last = (m[1], m[0]) if not page.ltr else (m[0], m[1])
+    first, last = (m[0], m[1]) if page.flipped else (m[1], m[0])
     start = page.col(a.right if a.right is not None else first)
     stop = page.col(a.left if a.left is not None else last)
     pool = [i for i in range(1, min(a.vocab, lang.size))] + list(range(lang.size, len(lang.words)))
