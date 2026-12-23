@@ -40,7 +40,7 @@ False confirmations: none in 398 tries. Those were real legal phrases that were 
 
 Lines that fail are mostly the shortest ones and those almost fully covered by front print.
 
-Everything above was run on Linux with Python 3.13. Persian, Kurdish and Turkish have not been tested.
+Everything above was run on Linux with Python 3.13. A contributor also passed the self-test on Windows 11 with Python 3.14. macOS has not been tested. Persian, Kurdish and Turkish have not been tested.
 
 ## Settings worth knowing
 
