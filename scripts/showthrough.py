@@ -180,8 +180,10 @@ class Font:
                 return 2.0 * top
         return self.size * .6
 
-    def to_json(self):
-        return dict(file=self.path.name, size=round(self.size, 3), vs=round(self.vs, 3),
+    def to_json(self, folder):
+        path = self.path.resolve()          # a font from elsewhere is only found again by its full path
+        near = path.parent in (Path(folder).resolve(), ASSETS / "fonts")
+        return dict(file=path.name if near else str(path), size=round(self.size, 3), vs=round(self.vs, 3),
                     delta={str(k): round(v, 4) for k, v in self.delta.items() if v})
 
 
@@ -362,6 +364,8 @@ class Page:
             return max(a, 0), min(b, size - 1)
         r_ok = span(right) if right else (0, size - 1)
         l_ok = span(left) if left else (0, size - 1)
+        if r_ok[0] > r_ok[1] or l_ok[0] > l_ok[1]:      # limits beside the page
+            return None
         # One row per candidate spacing. e[g, r]: best total so far if the next word starts at column r.
         e = np.full((len(gaps), size), -1e9, np.float32)
         e[:, r_ok[0]:r_ok[1] + 1] = 0
@@ -434,7 +438,8 @@ class Language:
                     self.index[w] = len(self.words)
                     self.words.append(w)
                     extra.append(w)
-            seqs.append([self.index[w] for w in seq])
+            if seq:
+                seqs.append([self.index[w] for w in seq])
         self.p1 = np.full(len(self.words), 3e-8)
         self.p1[1:self.size] = self.uni[1:self.size] / self.uni.sum()
         self.b1, self.b2, self.b3 = np.zeros(len(self.words)), {}, {}
@@ -813,7 +818,7 @@ def cmd_fontfit(a):
         print(tr(f"  {f.path.name:<48} likeness to the front print {s:.3f}", f"التشابه {s:.3f}  {f.path.stem}"), flush=True)
     done.sort(key=lambda t: -t[0])
     keep = [f for s, f in done[:a.keep] if s > done[0][0] - .08]
-    case["fonts"] = [f.to_json() for f in keep]
+    case["fonts"] = [f.to_json(a.work) for f in keep]
     case["front_text"] = [[round(b, 1), t] for b, t in rows]
     save_case(a.work, case)
     write_image(page.dir / "enhanced.png", enhanced(page))
@@ -895,7 +900,9 @@ def cmd_lines(a):
     ratio = both[way][2] / max(both[not way][2], 1e-6)
     where = (tr("on the BACK of this sheet (mirrored)", "على ظهر الورقة نفسها") if way else
              tr("on a SEPARATE sheet, the same way round", "على ورقة أخرى منفصلة"))
-    if ratio > 1.08:
+    if ratio < 1 / 1.08:                # only with --side
+        print(tr(f"The trace fits the other way round better. Going with your choice: {where}", f"الأثر أقرب إلى الاتجاه الآخر. الافتراض حسب اختيارك: {where}"))
+    elif ratio > 1.08:
         sure = tr("clearly", "بوضوح") if ratio > 1.25 else tr("probably", "على الأرجح")
         print(tr(f"The hidden text is {sure} {where}", f"النص المخفي {where} ({sure})"))
     else:
@@ -969,13 +976,15 @@ def parse_phrases(path, lines):
     for row in Path(path).read_text("utf-8-sig").splitlines():
         if not row.strip() or row.lstrip().startswith("#"):
             continue
-        m = re.match(r"\s*([\w-]+|\?)((?:\s+(?:right|left)=\d+(?:-\d+)?)*)\s*:\s*(.+)", row)
+        m = re.match(r"\s*([\w-]+|\?)((?:\s+(?:right|left)=\d+(?:-\d+)?)*)\s*:\s*(\S.*)", row)
         if not m or (m.group(1) != "?" and m.group(1) not in lines):
             sys.exit(tr(f"Can't use this row (line names: {', '.join(lines)}, or ? for any line):\n  {row}", f"سطر غير صالح (أسماء الأسطر: {', '.join(lines)}، أو ? لأي سطر):\n  {row}"))
         lim = {}
         for k, x, y in re.findall(r"(right|left)=(\d+)(?:-(\d+))?", m.group(2)):
             lim[k] = (int(x), int(y)) if y else (int(x) - 12, int(x) + 12)
         out.append(dict(line=m.group(1), text=m.group(3).strip(), **lim))
+    if not out:
+        sys.exit(tr(f"No phrases in {path}", f"لا توجد عبارات في الملف: {path}"))
     return out
 
 
@@ -1068,8 +1077,19 @@ def cmd_test(a):
 
 
 # ------------------------------------------------------------------ command: words
+def check_line(page, a):
+    """Stop early when the line or its limits can't be used."""
+    if not page.lines or page.drawer is None:
+        sys.exit(tr("Run fontfit and lines first", "نفّذ خطوتي fontfit وlines أولاً"))
+    if a.line not in page.lines:
+        sys.exit(tr(f"No line {a.line}. Line names: {', '.join(page.lines)}", f"لا يوجد سطر باسم {a.line}. أسماء الأسطر: {', '.join(page.lines)}"))
+    if any(x is not None and not 0 <= x <= page.w * 2 for x in (a.right, a.left)):
+        sys.exit(tr(f"--right and --left must be between 0 and {page.w * 2}", f"يجب أن تكون قيمتا --right و--left بين 0 و{page.w * 2}"))
+
+
 def cmd_words(a):
     page = Page(a.work)
+    check_line(page, a)
     lang = language_for(page.case)
     if lang is None:
         sys.exit(tr("This needs a word list. See build_words.py", "هذه الخطوة تحتاج إلى قائمة كلمات. راجع build_words.py"))
@@ -1222,6 +1242,7 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
 
 def cmd_read(a):
     page = Page(a.work)
+    check_line(page, a)
     bias = Path(a.phrases).read_text("utf-8-sig").splitlines() if a.phrases else None
     lang = language_for(page.case, bias)
     if lang is None:
