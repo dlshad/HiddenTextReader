@@ -67,6 +67,7 @@ def verdict_name(v):
 LETTER = 28.5
 UP, DOWN, PAD = 28, 16, 6            # window rows above/below the baseline, side padding
 ROWS = UP + DOWN
+MAX_ENLARGE = 3.                     # beyond this the letter size was misread; good photos needed up to 2.9
 BLUR = 1.5                           # softness of the drawn wording (half-resolution pixels)
 STRETCH = ((1.0, 0.0), (0.94, 0.5), (1.06, 0.5))   # word widths tried, and their penalty
 CHANNELS = np.array([.2, .5, .3], np.float32)      # blue, green, red weights
@@ -649,7 +650,8 @@ def fit_widths(font, data, lam=150.):
     co = np.linalg.lstsq(p[keep], y[keep], rcond=None)[0]
     z, r = x[keep] * co[0], y[keep] - p[keep] @ co
     d = np.linalg.solve(z.T @ z / 9 + lam * np.eye(len(ids)), z.T @ r / 9)
-    font.size, font.delta = float(co[0]), {g: float(np.clip(d[i], -.4, .5)) for g, i in ix.items()}
+    # misread front lines can give a size of zero or less, which can't be drawn
+    font.size, font.delta = max(float(co[0]), 1.), {g: float(np.clip(d[i], -.4, .5)) for g, i in ix.items()}
     font.changed()
 
 
@@ -765,13 +767,21 @@ def cmd_fontfit(a):
         fit_widths(f, [(w, e) for w, e, _ in data])
         ranked.append((np.mean([likeness(f, w, crop(page, b, *e)) for w, e, b in data]), f))
     ranked.sort(key=lambda t: -t[0])
-    k = LETTER / ranked[0][1].letter_height()
+    tall = ranked[0][1].letter_height()
+    k = LETTER / max(tall, .1)
+    total = k * case.get("enlarged", 1.)            # counted over repeated runs
+    if total > MAX_ENLARGE:
+        sys.exit(tr(f"The front letters measure only {tall:.0f} px, too small to be right. If the page was photographed at an angle, or with a lot around it, "
+                    "run clean again with --corners. Otherwise check the F numbers and the words in the text file",
+                    f"قيس ارتفاع حروف الوجه الأمامي بمقدار {tall:.0f} بكسل فقط، وهذا أصغر من المعقول. إذا صُوّرت الصفحة بزاوية أو ظهر حولها فراغ كبير "
+                    "فأعد تنفيذ clean مع تحديد زوايا الصفحة بالخيار --corners، وإلا فراجع أرقام الأسطر F وكلماتها في ملف النص"))
     img = page.img
     if abs(k - 1) > .04:
         img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
         rows = [(b * k, t) for b, t in rows]
         case["front_bands"] = {n: v * k for n, v in case.get("front_bands", {}).items()}
         write_image(page.dir / "page.png", np.clip(img, 0, 255).astype(np.uint8))
+        case["enlarged"] = round(total, 3)
         case.pop("lines", None)
         save_case(a.work, case)
         page = Page(a.work, fonts=False)
