@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from showthrough import UI, tr  # noqa: E402
+from showthrough import UI, tr, utf8_output  # noqa: E402
 FALSE = dict(ar=["يلتزم الموظف بالحضور إلى مقر العمل يوميا ولا يغادر المكتب دون إذن المدير",
                  "لا يجوز للمستأجر إجراء أي تعديل في الشقة قبل موافقة المالك على ذلك"],
              en=["The tenant agrees to pay the rent on the first day of every month in full",
@@ -48,8 +48,7 @@ def page(folder, lang, extra, fonts=()):
 
 
 def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    utf8_output()
     other = [p.name for p in sorted((HERE.parent / "assets" / "fonts").glob("*arabic*.ttf")) if "scheherazade" not in p.name]
     todo = [(tr("Arabic, exact font not available", "عربي، والخط الأصلي غير متوفر"), "ar", [], other, 5, False),
             (tr("Arabic, on the back of the sheet", "عربي، والنص على ظهر الورقة"), "ar", ["--back"], (), 6, True),

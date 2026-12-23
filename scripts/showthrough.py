@@ -46,6 +46,13 @@ def tr(en, ar):
     return en if UI == "en" else ar
 
 
+def utf8_output():
+    """Print Arabic safely where the default encoding lacks it, such as captured output on Windows."""
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
+
+
 VERDICT_AR = {"SUPPORTED": "مدعوم", "words fit, order unclear": "الكلمات مطابقة والترتيب غير مؤكد",
               "possible, not proven": "محتمل غير مثبت", "NOT supported": "غير مدعوم"}
 
@@ -1288,9 +1295,7 @@ ABOUT_AR = """قارئ النصوص المخفية
 
 
 def main(argv=None):
-    for s in (sys.stdout, sys.stderr):
-        if hasattr(s, "reconfigure"):
-            s.reconfigure(encoding="utf-8", errors="replace")
+    utf8_output()
     if UI != "en":
         words = {"usage: ": "الاستخدام: ", "options": "خيارات", "positional arguments": "المُدخلات",
                  "show this help message and exit": "عرض هذه المساعدة",

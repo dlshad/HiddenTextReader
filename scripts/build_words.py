@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from showthrough import tr  # noqa: E402
+from showthrough import tr, utf8_output  # noqa: E402
 
 MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")      # Arabic vowel marks and stretching line
 TOKEN = re.compile(r"[^\W\d_]+|[.!?\u061f:;\u061b\n]")
@@ -56,6 +56,7 @@ def save(path, words, uni, bi, tri):
 
 
 def main():
+    utf8_output()
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("files", nargs="+")
     a.add_argument("--out", required=True)

@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from showthrough import PAD, Font, find_font, tr, write_image
+from showthrough import PAD, Font, find_font, tr, utf8_output, write_image
 
 TEXT = dict(
     ar=dict(rtl=True, front_font="scheherazade-new-arabic-500-normal.ttf", hidden_font="scheherazade-new-arabic-500-normal.ttf",
@@ -109,6 +109,7 @@ def set_text(font, rows, w, h, left, right, top, step, rtl):
 
 
 def main():
+    utf8_output()
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--out", default="practice")
     a.add_argument("--lang", choices=sorted(TEXT), default="ar")
