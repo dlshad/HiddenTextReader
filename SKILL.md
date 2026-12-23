@@ -25,9 +25,25 @@ Run commands from the skill folder. Keep one work folder per document, outside t
 python scripts/showthrough.py clean photo.jpg --out work --direction rtl
 ```
 
-Look at `work/enhanced.png`: the front print is masked in blue and the trace is darkened. If the page was photographed at an angle, pass its corners with `--corners x,y x,y x,y x,y` (top-left, top-right, bottom-right, bottom-left). Use `--direction ltr` for Latin and other left-to-right scripts.
+If the page edges are not straight and parallel to the photo's edges, pass the page's corners, in pixels of the original photo, with `--corners x,y x,y x,y x,y` (top-left, top-right, bottom-right, bottom-left). Later steps fail on a page left at an angle. Use `--direction ltr` for Latin and other left-to-right scripts.
 
-### 2. Transcribe the front page
+### 2. Read what the eye can read
+
+```bash
+python scripts/showthrough.py look work
+```
+
+Open every `look_N.png`: the trace is black, the front print light blue. If the black letters are mirrored, the text is on the back: add `--side back`. If the trace is grainy, compare with `--soft 2`. For a closer view use `--rows 900 1200 --zoom 3`.
+
+Write down each hidden line you can read, top to bottom. A photo lit from behind can often be read almost completely this way, with names and numbers the tests below can't settle.
+
+- Read letters, not sentences. A word is read when you can see most of its letters in the picture. A word you only expect there goes in brackets.
+- Go back to hard words with a closer view before giving up on them, and check every number digit by digit.
+- Black specks with no letter shapes are paper grain. If that is all there is, nothing has been read.
+
+Steps 3 to 7 are for what the eye can't settle: smudged lines, words half under front print. If the eye has read the page, go straight to the report. If it shows rows of smudges, carry on.
+
+### 3. Transcribe the front page
 
 View `work/front_lines.png`, which labels each printed line F1, F2 and so on. Write `front.txt` with the exact printed words, one line each:
 
@@ -38,7 +54,7 @@ F4: the next one
 
 The tool learns letter widths from this, so accuracy matters more than quantity. Use at least four or five full body lines. Leave out handwriting, titles in a different size, and lines you can't read with certainty.
 
-### 3. Match the font
+### 4. Match the font
 
 ```bash
 python scripts/showthrough.py fontfit work --text front.txt
@@ -46,7 +62,7 @@ python scripts/showthrough.py fontfit work --text front.txt
 
 Likeness above about 0.80 is good. Below 0.65, check the transcription first, then try other fonts with `--fonts file.ttf ...`.
 
-### 4. Find the hidden lines
+### 5. Find the hidden lines
 
 ```bash
 python scripts/showthrough.py lines work
@@ -54,7 +70,7 @@ python scripts/showthrough.py lines work
 
 This reports whether the text is on a separate sheet or on the back, and labels lines L1, L2 and so on. View `work/lines.png`. Remove labels that only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. If it warns that the match is weak, there may be nothing to read. Say so rather than pressing on.
 
-### 5. Get candidate wording
+### 6. Get candidate wording
 
 Use all three sources. They fail in different ways.
 
@@ -64,7 +80,7 @@ Use all three sources. They fail in different ways.
 
 Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden.
 
-### 6. Test everything you plan to report
+### 7. Test every wording the eye couldn't settle
 
 ```
 L4: a phrase on a known line
@@ -85,7 +101,7 @@ python scripts/showthrough.py test work phrases.txt
 
 Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase. When two words score within a few points of each other in the same gap, the picture can't decide between them, so give both or neither.
 
-### 7. Show the evidence
+### 8. Show the evidence
 
 `python scripts/showthrough.py picture work` draws each trace with the matching wording underneath. Offer it to the user so they can judge for themselves.
 
@@ -93,7 +109,7 @@ Points are a relative score, not a percentage. Words printed in `[ ]` have littl
 
 Someone may quote the result as fact, so the text itself has to show what is solid.
 
-- Put every word that isn't supported in brackets inside the text. Mark unreadable stretches as `[unreadable]`. A note underneath isn't enough, because text gets copied without its notes.
+- Put every word that is neither read letter by letter in the `look` pictures nor supported by `test` in brackets inside the text. Mark unreadable stretches as `[unreadable]`. A note underneath isn't enough, because text gets copied without its notes.
 - `read` produces fluent sentences even where nothing is legible. Never present its output, or your own filler, as recovered text.
 - If the user asks for a complete version of what it might say, keep your additions in brackets. If it is for publication, advise leaving the gaps marked instead.
 - Say where a clue came from if someone else supplied it.

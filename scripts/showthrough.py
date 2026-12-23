@@ -597,6 +597,62 @@ def cmd_clean(a):
     print(tr(f"Next: type the front text into a file, one line each, as 'F3: words...', using {out/'front_lines.png'}.", f"الخطوة التالية: اكتب نص الوجه الأمامي في ملف، مستعيناً بأرقام الأسطر في: {out/'front_lines.png'}"))
 
 
+# ------------------------------------------------------------------ command: look
+def cores(mask, core):
+    """Keep only the blobs of a mask that contain a core."""
+    _, blob = cv2.connectedComponents(mask.astype(np.uint8))
+    good = np.zeros(blob.max() + 1, np.uint8)
+    good[blob[core & mask]] = 1
+    good[0] = 0
+    return good[blob]
+
+
+def eye_view(page, soft=1.):
+    """The page as the eye wants it: trace in black, front print only tinted, in its true shape."""
+    v = page.view
+    depth = np.percentile(-v[page.ink == 0], 99)
+    front = np.percentile(-v[page.ink > 0], 90) if page.ink.any() else 100.
+    # A page lit from behind shows a deep trace: only what is clearly darker than it is front print.
+    lit = depth > .12 * front
+    dark = cv2.GaussianBlur(-v, (0, 0), 1)
+    if lit:
+        ink = cores(dark > max(1.35 * depth, .42 * front), dark > .75 * front)
+    else:
+        ink = cv2.dilate((dark > .3 * front).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    free = (ink == 0).astype(np.float32)
+    v = masked_blur(v, free, soft)
+    v = v - masked_blur(v, free, 40)
+    spread = np.sqrt(masked_blur(v * v, free, 90))     # even out parts where the sheets lie further apart
+    v /= np.maximum(spread, .9 * np.median(spread))
+    g = cv2.cvtColor(np.clip(238 + 75 * v, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    m = cv2.GaussianBlur(ink.astype(np.float32), (0, 0), .7)[..., None]
+    return (g * (1 - m) + np.float32((255, 200, 120)) * m).astype(np.uint8)
+
+
+def cmd_look(a):
+    page = Page(a.work, fonts=False)
+    back = page.on_back if a.side == "auto" else a.side == "back"
+    pic = eye_view(page, a.soft)
+    top, end = a.rows or (0, pic.shape[0])
+    zoom = a.zoom * 1500 / pic.shape[1]
+    step = max(100, int(1100 / zoom))
+    for old in page.dir.glob("look_*.png"):
+        old.unlink()
+    y, n = top, 0
+    while y < end:
+        cut = pic[y:min(y + step, end)]
+        cut = cv2.resize(cut[:, ::-1] if back else cut, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
+        for r in range(-(-y // 100) * 100, min(y + step, end), 100):
+            label(cut, str(r), 2, (r - y) * zoom + 8, (0, 120, 0))
+        n += 1
+        write_image(page.dir / f"look_{n}.png", cut)
+        if y + step >= end:
+            break
+        y += step - 90                                  # a line cut by one picture is whole in the next
+    print(tr(f"Wrote {page.dir/'look_1.png'} to look_{n}.png: hidden text in black, front print in light blue, green numbers are y positions.", f"حُفظت {n} صور: look_1.png وما بعدها. النص المخفي بالأسود، ونص الوجه الأمامي بالأزرق الفاتح، والأرقام الخضراء مواضع رأسية"))
+    print(tr("If the black letters are mirrored, run it again with --side " + ("separate" if back else "back"), "إن ظهرت الحروف السوداء معكوسة فأعد التشغيل مع --side " + ("separate" if back else "back")))
+
+
 # ------------------------------------------------------------------ command: fontfit
 def split_words(page, text, base):
     """Pair each printed word on a front line with its left and right edge."""
@@ -1313,6 +1369,14 @@ def main(argv=None):
     q.add_argument("--width", type=int, default=1500)
     q.add_argument("--rotate", default="auto", help=tr("degrees, or auto", "زاوية التدوير بالدرجات، أو auto"))
     q.set_defaults(run=cmd_clean)
+
+    q = sub.add_parser("look", help=tr("pictures of the trace made for reading by eye", "صور مكبّرة للأثر معدّة للقراءة بالعين"))
+    q.add_argument("work")
+    q.add_argument("--side", choices=("auto", "separate", "back"), default="auto", help=tr("back unmirrors text printed on the back", "back تعكس الصورة لقراءة نص مطبوع على ظهر الورقة"))
+    q.add_argument("--rows", nargs=2, type=int, metavar=("y1", "y2"), help=tr("only this part of the page", "هذا الجزء من الصفحة فقط"))
+    q.add_argument("--zoom", type=float, default=1.5)
+    q.add_argument("--soft", type=float, default=1., help=tr("more smooths a grainy trace (try 2)", "قيمة أكبر تنعّم الأثر المحبّب، جرّب 2"))
+    q.set_defaults(run=cmd_look)
 
     q = sub.add_parser("fontfit", help=tr("match stand-in fonts to the printed front text", "اختيار خطوط قريبة من خط الوجه الأمامي"))
     q.add_argument("work")
