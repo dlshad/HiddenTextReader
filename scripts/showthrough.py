@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import io
 import json
 import os
 import random
@@ -88,7 +89,7 @@ def write_image(path, img):
 
 
 def load_case(folder):
-    return json.loads((Path(folder) / "case.json").read_text("utf-8"))
+    return json.loads((Path(folder) / "case.json").read_text("utf-8-sig"))
 
 
 def save_case(folder, case):
@@ -104,10 +105,11 @@ class Font:
         self.path = Path(path)
         self.size, self.vs = float(size), float(vs)
         self.delta = {int(k): float(v) for k, v in (delta or {}).items()}
-        self.face = freetype.Face(str(self.path))
+        data = self.path.read_bytes()          # both libraries fail on non-English paths on Windows
+        self.face = freetype.Face(io.BytesIO(data))
         self.face.set_char_size(self.REF * 64)
         self.upm = self.face.units_per_EM
-        self.hb = hb.Font(hb.Face(hb.Blob.from_file_path(str(self.path))))
+        self.hb = hb.Font(hb.Face(hb.Blob(data)))
         self.shape = functools.lru_cache(maxsize=60000)(self._shape)
         self._bitmaps = {}
 
@@ -1256,7 +1258,7 @@ def draw_reading(font, words, width, height, base, x0):
 
 def cmd_picture(a):
     page = Page(a.work)
-    res = json.loads((page.dir / a.results).read_text("utf-8"))
+    res = json.loads((page.dir / a.results).read_text("utf-8-sig"))
     if a.supported_only:
         res = [r for r in res if r["verdict"] == "SUPPORTED"]
     if not res:

@@ -34,10 +34,10 @@ def texts(paths, field):
             for b in pq.ParquetFile(p).iter_batches(4000, columns=[field]):
                 yield from (s for s in b.column(0).to_pylist() if s)
         elif p.endswith(".jsonl"):
-            for row in open(p, encoding="utf-8"):
+            for row in open(p, encoding="utf-8-sig"):
                 yield json.loads(row).get(field) or ""
         else:
-            yield Path(p).read_text("utf-8", errors="ignore")
+            yield Path(p).read_text("utf-8-sig", errors="ignore")
 
 
 def pack(keys, counts):
