@@ -1,0 +1,63 @@
+# How the scoring works
+
+## The idea
+
+1. The front print is masked out and the paper colour is subtracted. What remains is a faint dark trace.
+2. Candidate wording is drawn with HarfBuzz and FreeType in several stand-in fonts at once. Their letter widths are adjusted to the front print, and the drawings are averaged and blurred to match the trace.
+3. For each position on a line, the tool compares two explanations of the visible pixels: "this wording is printed here" and "this is blank paper". Covered pixels count for neither side.
+4. A phrase is placed word by word with nearly even spacing. Its points are the sum over its words.
+
+For a word template *t*, trace *g* and visible area *v*:
+
+    points = (strength × Σ t·g − ½ × strength² × Σ t²·v) / noise
+
+`strength` is how dark the hidden print is, in grey levels. `noise` is half the measured variance of random matches. Both are estimated by `lines` and stored in `case.json`. Doubling `noise` halves every score, so don't compare points between documents or after changing it.
+
+## Why the controls matter
+
+A long phrase placed freely always finds some position that fits a little. So `test` gives rivals the same freedom:
+
+- the same words on every other hidden line
+- about 20 ordinary sentences, cut to the same length, on the same line (on every line for `?:` rows)
+- the same words in shuffled order
+
+SUPPORTED needs at least 40 points, a lead of 40 over the best rival, and 1.8 times its score. These limits were set by hand during development, then checked on the practice pages below.
+
+## Test results
+
+Self-test pages have 10 hidden lines each. Every phrase was allowed to pick any line.
+
+| Page | True lines confirmed | Possible |
+|---|---|---|
+| Arabic, exact font not available | 7 of 10 | 1 |
+| Arabic, text on the back | 7 of 10 | 1 |
+| Arabic, print half as dark | 6 of 10 | 2 |
+| Arabic, photographed at an angle | 8 of 10 | 2 |
+| English | 7 of 10 | 0 |
+| Nothing hidden | 0 of 10 | 0 |
+
+False confirmations: none in 398 tries. Those were real legal phrases that were not on the page, tried on three pages. Six came out as "possible, not proven", which is why that verdict should stay in brackets.
+
+Lines that fail are mostly the shortest ones and those almost fully covered by front print.
+
+Everything above was run on Linux with Python 3.13. Persian, Kurdish and Turkish have not been tested.
+
+## Settings worth knowing
+
+| Where | Setting | Effect |
+|---|---|---|
+| `case.json` | `lines` | Baselines of the hidden lines. Edit freely. A few pixels matter. |
+| `case.json` | `mirrored` | true when the text is on the back of the same sheet |
+| `case.json` | `ink_level` | Default 0.42. Lower it to mask more of the front print. |
+| `case.json` | `language` | Word list file, or `none` |
+| `lines` | `--threshold` | Default 0.3. Raise it if noise is being labelled as lines. |
+| `read` | `--weight` | Default 1. Lower trusts the picture more, higher trusts language more. |
+| `read` | `--vocab` | Default 30000 common words. Higher is slower. |
+
+## Word statistics
+
+`assets/words_ar.npz` holds 90,000 Arabic words with counts of common word pairs and triples, from about 40 million words of SANAD (CC BY 4.0) and Qatar-Legal-Arabic (CC BY-NC 4.0). The file is CC BY-NC 4.0. See `assets/LICENSE-DATA.md`. `scripts/build_words.py` builds a replacement from any text.
+
+## Tried and left out
+
+AraGPT2 (aubmindlab/aragpt2-base) was tested as the language guide instead of word counts. It read a clear line correctly, as the word counts do. On badly covered lines it wrote fluent nonsense. A stronger Arabic model could still help as a judge: export the top candidates from `read`, let the model rank them, then put the survivors through `test`. The picture should always have the last word.

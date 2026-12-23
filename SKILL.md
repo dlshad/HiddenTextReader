@@ -1,0 +1,112 @@
+---
+name: showthrough-reader
+description: Reads text from a second sheet, or from the back of the page, that shows faintly through a printed page in a photo or scan. Use it whenever someone asks what is hidden behind, under or on the other side of a printed document, mentions faint, ghost, bleed-through or show-through text, wants barely visible print in a photo of a letter, statement or form recovered, or wants somebody's claimed reading of such text checked. Built for Arabic print; other printed scripts work when wording can be guessed and then tested.
+---
+
+# Show-through reader
+
+Normal text recognition fails on show-through because most letters are blurred or covered by the front print. This tool works the other way round: it draws candidate wording in a matching font, lays it over the trace, scores the fit, and checks that unrelated wording does not fit as well. Your job is to supply good candidates and to be strict about what counts as read.
+
+## Before starting
+
+**Look for a sharper copy.** Resolution matters more than any processing. If the picture came from social media, find the original post and use the largest version. Avoid copies with arrows or circles drawn on them. Ask the user for the original photo if they might have it.
+
+**Install once per session:** `pip install -r requirements.txt` (add `--break-system-packages` if the system asks for it).
+
+Messages are in Arabic by default. Set `SHOWTHROUGH_UI=en` (or add `--ui en` right after `showthrough.py`) for the English ones used in this guide.
+
+Run commands from the skill folder. Keep one work folder per document, outside the skill folder. All positions are pixels in `work/page.png`.
+
+## Workflow
+
+### 1. Clean the photo
+
+```bash
+python scripts/showthrough.py clean photo.jpg --out work --direction rtl
+```
+
+Look at `work/enhanced.png`: the front print is masked in blue and the trace is darkened. If the page was photographed at an angle, pass its corners with `--corners x,y x,y x,y x,y` (top-left, top-right, bottom-right, bottom-left). Use `--direction ltr` for Latin and other left-to-right scripts.
+
+### 2. Transcribe the front page
+
+View `work/front_lines.png`, which labels each printed line F1, F2 and so on. Write `front.txt` with the exact printed words, one line each:
+
+```
+F3: the words of that printed line exactly as they appear
+F4: the next one
+```
+
+The tool learns letter widths from this, so accuracy matters more than quantity. Use at least four or five full body lines. Leave out handwriting, titles in a different size, and lines you can't read with certainty.
+
+### 3. Match the font
+
+```bash
+python scripts/showthrough.py fontfit work --text front.txt
+```
+
+Likeness above about 0.80 is good. Below 0.65, check the transcription first, then try other fonts with `--fonts file.ttf ...`.
+
+### 4. Find the hidden lines
+
+```bash
+python scripts/showthrough.py lines work
+```
+
+This reports whether the text is on a separate sheet or on the back, and labels lines L1, L2 and so on. View `work/lines.png`. Remove labels that only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. If it warns that the match is weak, there may be nothing to read. Say so rather than pressing on.
+
+### 5. Get candidate wording
+
+Use all three sources. They fail in different ways.
+
+- **Your knowledge of the document type.** Work out what this kind of document normally says and write many specific phrases. Prefix them with `?:` and `test` will find the line each fits best. This is usually the most productive source.
+- **Automatic reading**, about a minute per line: `python scripts/showthrough.py read work --line L4`. Start with the lines least covered by front print. Add `--phrases typical.txt` with wording typical of the document type. The word list comes from news and legal text, so first-person verbs are rare in it without this.
+- **Single gaps:** `python scripts/showthrough.py words work --line L4 --right 900 --left 810 --before "..." --after "..."`
+
+Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden.
+
+### 6. Test everything you plan to report
+
+```
+L4: a phrase on a known line
+L4 right=1220-1244: a phrase that must start at the margin
+?: a phrase that may be anywhere
+```
+
+```bash
+python scripts/showthrough.py test work phrases.txt
+```
+
+| Verdict | Meaning | How to report it |
+|---|---|---|
+| SUPPORTED | Fits far better than the same words elsewhere and than unrelated sentences | As read |
+| words fit, order unclear | Shuffled words score nearly as well | As read, with the order flagged |
+| possible, not proven | Better than its rivals, but not clearly | As a possibility, in brackets |
+| NOT supported | No better than chance | Leave it out |
+
+Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase. When two words score within a few points of each other in the same gap, the picture can't decide between them, so give both or neither.
+
+### 7. Show the evidence
+
+`python scripts/showthrough.py picture work` draws each trace with the matching wording underneath. Offer it to the user so they can judge for themselves.
+
+## Reporting
+
+Someone may quote the result as fact, so the text itself has to show what is solid.
+
+- Put every word that isn't supported in brackets inside the text. Mark unreadable stretches as `[unreadable]`. A note underneath isn't enough, because text gets copied without its notes.
+- `read` produces fluent sentences even where nothing is legible. Never present its output, or your own filler, as recovered text.
+- If the user asks for a complete version of what it might say, keep your additions in brackets. If it is for publication, advise leaving the gaps marked instead.
+- Say where a clue came from if someone else supplied it.
+- Call it a technical reading of a photo, not a forensic examination. It can't show who wrote the page or whether it was signed.
+- Hidden text can expose people. If the contents could put someone at risk, such as a source, a witness or a patient, say so before it gets published. Don't use this to dig out a private person's address, ID numbers or medical details.
+
+## Limits
+
+- Handwriting doesn't work, because the letter shapes aren't predictable.
+- Very short phrases of one or two words rarely reach SUPPORTED. Test them as part of a longer phrase.
+- Lines almost fully covered by front print stay unreadable. Report them that way.
+- If the hidden page uses a different font from the front, pass likely fonts to `fontfit` and compare the scores of a phrase you are confident about, such as a standard heading.
+
+For another language, `clean`, `fontfit`, `lines`, `test` and `picture` work as they are, given a font with the right letters. `read` and `words` need a word list: see `scripts/build_words.py`. Set `"language": "none"` in `case.json` for Persian, Kurdish or Urdu until you have one, because the bundled list is Arabic.
+
+`python scripts/selftest.py` checks the installation in about three minutes. `scripts/make_example.py` makes a practice page with known hidden text. `references/method.md` explains the scoring, the settings and the test results. Read it before changing any numbers.

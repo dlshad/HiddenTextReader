@@ -1,0 +1,50 @@
+# Ordinary sentences that have nothing to do with the document being read.
+# `test` lays them over the same line. A real reading should beat all of them clearly.
+# Arabic
+أكد الرئيس أهمية العمل المشترك بين البلدين في المرحلة القادمة
+تابع الوزير سير الأعمال في المشروع الجديد وأعطى توجيهاته للمهندسين
+أعلنت الشركة عن تحقيق أرباح كبيرة خلال الربع الأخير من العام
+أقيمت المباراة على ملعب المدينة الرياضية بحضور جماهيري كبير
+استقبل رئيس الجمهورية سفير دولة الكويت في القصر صباح اليوم
+ارتفعت أسعار النفط بشكل طفيف في الأسواق العالمية يوم الثلاثاء
+أصدرت المحكمة حكمها النهائي في القضية بعد جلسات طويلة
+تشهد البلاد موجة برد شديدة مع تساقط الثلوج على المرتفعات
+يحتاج المريض إلى نقل دم من فئة نادرة في مشفى المدينة
+افتتح المدير معرض الكتاب السنوي بمشاركة دور نشر عربية
+وصلت قافلة مساعدات إنسانية إلى المخيمات في الشمال ليلة أمس
+بدأ الطلاب عامهم الدراسي الجديد في جميع المدارس الحكومية
+تفتح الحديقة أبوابها للزوار من الساعة التاسعة حتى الغروب
+يفضل كثير من الناس شرب القهوة في الصباح قبل الذهاب إلى العمل
+زرع الفلاح أشجار الزيتون على سفح الجبل قرب القرية القديمة
+سافرت العائلة بالقطار إلى الساحل لقضاء عطلة الصيف
+يعرض المتحف قطعا أثرية نادرة تعود إلى العصر البرونزي
+تعلمت الطفلة العزف على البيانو خلال ثلاثة أشهر فقط
+# Persian
+باران شدید در شمال کشور باعث بسته شدن چند جاده کوهستانی شد
+کتابخانه مرکزی شهر از شنبه تا چهارشنبه برای عموم باز است
+تیم ملی فوتبال فردا در ورزشگاه آزادی به میدان می رود
+قیمت گندم در بازارهای جهانی برای سومین هفته کاهش یافت
+مادربزرگ هر جمعه برای نوه هایش نان تازه می پزد
+پژوهشگران گونه تازه ای از پروانه را در کویر پیدا کردند
+# English
+The library will stay open late on Thursday for the reading group
+Heavy rain closed several mountain roads in the north this morning
+The company reported higher profits in the last quarter of the year
+Our neighbours planted three apple trees behind the garden wall
+The museum is showing rare coins from the early Bronze Age
+Children under twelve travel free on every train this summer
+The football match was moved to Sunday because of the snow
+She learned to play the piano in less than three months
+A new bakery has opened next to the old post office
+Farmers expect a good olive harvest after the wet spring
+The bus to the airport leaves every twenty minutes until midnight
+Wheat prices fell for the third week in a row on world markets
+# Turkish
+Kütüphane perşembe günü okuma grubu için geç saate kadar açık kalacak
+Şiddetli yağmur bu sabah kuzeydeki dağ yollarını ulaşıma kapattı
+Şirket yılın son çeyreğinde daha yüksek kâr açıkladı
+Müzede erken tunç çağından kalma nadir sikkeler sergileniyor
+Yeni fırın eski postanenin hemen yanında dün açıldı
+Çocuklar bu yaz bütün trenlerde ücretsiz yolculuk yapabilecek
+Buğday fiyatları dünya piyasalarında üçüncü hafta üst üste düştü
+Babaannem her cuma torunları için taze ekmek pişirir
