@@ -33,13 +33,14 @@ If the page edges are not straight and parallel to the photo's edges, pass the p
 python scripts/showthrough.py look work
 ```
 
-Open every `look_N.png`: the trace is black, the front print light blue. If the black letters are mirrored, the text is on the back: add `--side back`. If the trace is grainy, compare with `--soft 2`. For a closer view use `--rows 900 1200 --zoom 3`.
+Open every `look_N.png`: the trace is black, the front print light blue. If the black letters are mirrored, the text is on the back: add `--side back`. If the trace is grainy, compare with `--soft 2`. For a closer view use `--rows 900 1200 --zoom 3`, and `--cols 200 900` for part of the width.
 
 Write down each hidden line you can read, top to bottom. A photo lit from behind can often be read almost completely this way, with names and numbers the tests below can't settle.
 
 - Read letters, not sentences. A word is read when you can see most of its letters in the picture. A word you only expect there goes in brackets.
 - Go back to hard words with a closer view before giving up on them, and check every number digit by digit.
 - Black specks with no letter shapes are paper grain. If that is all there is, nothing has been read.
+- Titles, signature lines and other short or larger text can only be read here, because the tests below need whole lines in the body size.
 
 Steps 3 to 7 are for what the eye can't settle: smudged lines, words half under front print. If the eye has read the page, go straight to the report. If it shows rows of smudges, carry on.
 
@@ -60,7 +61,9 @@ The tool learns letter widths from this, so accuracy matters more than quantity.
 python scripts/showthrough.py fontfit work --text front.txt
 ```
 
-Likeness above about 0.80 is good. Below 0.65, check the transcription first, then try other fonts with `--fonts file.ttf ...`.
+Likeness above about 0.80 is good. Below 0.65, check the transcription first, then try other fonts with `--fonts file.ttf ...`. If it stays below, don't rely on `test`.
+
+This step may resize `work/page.png`. Positions you noted before it no longer hold.
 
 ### 5. Find the hidden lines
 
@@ -68,17 +71,22 @@ Likeness above about 0.80 is good. Below 0.65, check the transcription first, th
 python scripts/showthrough.py lines work
 ```
 
-This reports whether the text is on a separate sheet or on the back, and labels lines L1, L2 and so on. View `work/lines.png`. Remove labels that only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. If it warns that the match is weak, there may be nothing to read. Say so rather than pressing on.
+This reports whether the text is on a separate sheet or on the back, and labels lines L1, L2 and so on. The hidden sheet rarely lies exactly straight under the front one, so its lines are levelled first when that makes them sharper. The new picture is `work/page_level.png`, and `look` shows it too: look again, since rows of smudges can turn into words.
+
+View `work/lines.png`. Real lines are evenly spaced. Remove labels that break the spacing or only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. A few pixels matter. If `margins` there covers the whole page, set it to where the hidden text starts and ends.
+
+- If it warns that the trace shows no evenly spaced rows and `look` shows only grain, stop. Report that nothing can be read.
+- If it can't tell which way round the text is, try your phrases with `--side separate` and with `--side back`.
 
 ### 6. Get candidate wording
 
 Use all three sources. They fail in different ways.
 
 - **Your knowledge of the document type.** Work out what this kind of document normally says and write many specific phrases. Prefix them with `?:` and `test` will find the line each fits best. This is usually the most productive source.
-- **Automatic reading**, about a minute per line: `python scripts/showthrough.py read work --line L4`. Start with the lines least covered by front print. Add `--phrases typical.txt` with wording typical of the document type. The word list comes from news and legal text, so first-person verbs are rare in it without this.
+- **Automatic reading**, about half a minute per line: `python scripts/showthrough.py read work --line L4,L7`, or `--line all`. Run it in the background while you write phrases. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and grow those. Add `--phrases typical.txt` with wording typical of the document type. The word list comes from news and legal text, so first-person verbs are rare in it without this.
 - **Single gaps:** `python scripts/showthrough.py words work --line L4 --right 900 --left 810 --before "..." --after "..."`
 
-Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden.
+Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden. Once one line is read you know what the document is about: write new phrases for the lines around it.
 
 ### 7. Test every wording the eye couldn't settle
 
@@ -99,7 +107,9 @@ python scripts/showthrough.py test work phrases.txt
 | possible, not proven | Better than its rivals, but not clearly | As a possibility, in brackets |
 | NOT supported | No better than chance | Leave it out |
 
-Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase. When two words score within a few points of each other in the same gap, the picture can't decide between them, so give both or neither.
+Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase.
+
+SUPPORTED is about the phrase as a whole. A strong start carries weak words along, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within a few points, the picture can't decide between them, so put the word in brackets.
 
 ### 8. Show the evidence
 

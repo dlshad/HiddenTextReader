@@ -48,8 +48,9 @@ Everything above was run on Linux with Python 3.13. A contributor also passed th
 |---|---|---|
 | `case.json` | `lines` | Baselines of the hidden lines. Edit freely. A few pixels matter. |
 | `case.json` | `mirrored` | true when the text is on the back of the same sheet |
-| `case.json` | `ink_level` | Default 0.42. Lower it to mask more of the front print. |
+| `case.json` | `ink_level` | Default 0.42. Lower it to mask more of the front print. Raise it to about 0.6 if a strong hidden trace is being masked as front print. |
 | `case.json` | `language` | Word list file, or `none` |
+| `lines` | `--keep-shape` | Don't level hidden lines that slope or bow against the front ones |
 | `lines` | `--threshold` | Default 0.3. Raise it if noise is being labelled as lines. |
 | `read` | `--weight` | Default 1. Lower trusts the picture more, higher trusts language more. |
 | `read` | `--vocab` | Default 30000 common words. Higher is slower. |

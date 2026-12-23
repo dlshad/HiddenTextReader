@@ -20,13 +20,17 @@ from __future__ import annotations
 
 import argparse
 import functools
+import heapq
 import io
+import itertools
 import json
+import math
 import os
 import random
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 import zlib
 from pathlib import Path
 
@@ -108,6 +112,9 @@ def core(word):
     return word.strip("().,\u060c:;\u061b\u00ab\u00bb\"'!?\u061f") or word
 
 
+SPARE = "LiberationSerif-Regular.ttf"
+
+
 class Font:
     """Shapes text with HarfBuzz and draws it with FreeType, with adjustable letter widths."""
     REF = 64
@@ -134,9 +141,20 @@ class Font:
             if rtl:
                 buf.direction = "ltr" if part[0].isdigit() else "rtl"
             hb.shape(self.hb, buf)
+            if part[0].isdigit() and self.path.name != SPARE and not all(i.codepoint for i in buf.glyph_infos):
+                # most Arabic fonts lack 0-9: borrow them, as tall as alef, under negative glyph numbers
+                f, k = self.spare()
+                out += [(-g, a * k, x * k, y * k) for g, a, x, y in f.shape(part)]
+                continue
             out += [(i.codepoint, p.x_advance / u, p.x_offset / u, p.y_offset / u)
                     for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
         return tuple(out)
+
+    @functools.lru_cache(maxsize=None)
+    def spare(self):
+        """A font with 0-9, and how much larger its letters must be drawn."""
+        f, me = Font(ASSETS / "fonts" / SPARE), Font(self.path)
+        return f, me.letter_height() / f.letter_height()
 
     def covers(self, text):
         return all(g for g, *_ in self.shape(text))
@@ -151,12 +169,13 @@ class Font:
     def _bitmap(self, g, frac, yq):
         key = (g, frac, yq)
         if key not in self._bitmaps:
-            sx = self.size * (1 + self.delta.get(g, 0)) * .5 / self.REF
-            sy = self.size * self.vs * .5 / self.REF
-            self.face.set_transform(freetype.Matrix(int(sx * 65536), 0, 0, int(sy * 65536)),
+            face, k = (self.face, 1.) if g >= 0 else (self.spare()[0].face, self.spare()[1])
+            sx = self.size * (1 + self.delta.get(g, 0)) * k * .5 / self.REF
+            sy = self.size * self.vs * k * .5 / self.REF
+            face.set_transform(freetype.Matrix(int(sx * 65536), 0, 0, int(sy * 65536)),
                                     freetype.Vector(frac * 8, yq))
-            self.face.load_glyph(g, freetype.FT_LOAD_RENDER | freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_NO_BITMAP)
-            s = self.face.glyph
+            face.load_glyph(abs(g), freetype.FT_LOAD_RENDER | freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_NO_BITMAP)
+            s = face.glyph
             b = s.bitmap
             if b.rows and b.width:
                 raw = np.ctypeslib.as_array(b._FT_Bitmap.buffer, shape=(b.rows * abs(b.pitch),))
@@ -243,7 +262,16 @@ class Drawer:
 
 
 # ------------------------------------------------------------------ the page
-def front_ink(img, level=.42, chroma=26.):
+def cores(mask, core):
+    """Keep only the blobs of a mask that contain a core."""
+    _, blob = cv2.connectedComponents(mask.astype(np.uint8))
+    good = np.zeros(blob.max() + 1, np.uint8)
+    good[blob[core & mask]] = 1
+    good[0] = 0
+    return good[blob]
+
+
+def front_ink(img, level=.42, chroma=26., core=0.):
     """Mask of everything printed or written on the front sheet, slightly grown."""
     lab = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
     y = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -254,6 +282,8 @@ def front_ink(img, level=.42, chroma=26.):
     dark = paper - y
     depth = np.percentile(dark, 99.5)
     ink = dark > level * depth
+    if core:            # keep only blobs that reach full depth: print does, a trace lit from behind does not
+        ink = cores(ink, dark > core * depth) > 0
     ab = lab[..., 1:]
     mid = np.stack([cv2.resize(cv2.GaussianBlur(cv2.medianBlur(
         cv2.resize(ab[..., i], None, fx=.125, fy=.125, interpolation=cv2.INTER_AREA), 5), (0, 0), 14),
@@ -294,13 +324,17 @@ class Page:
         return zlib.crc32(json.dumps([self.case.get(k) for k in keys]).encode())
 
     def _prepare(self):
-        img = self.img
-        ink = front_ink(img, self.case.get("ink_level", .42))
+        img, level = self.img, self.case.get("ink_level", .42)
+        ink = front_ink(img, level)
+        self.lit = self._is_lit(ink)
+        if self.lit:
+            ink = front_ink(img, level, core=.72)
         w = (1 - ink).astype(np.float32)
         s = 1.4 * LETTER
         bg = np.dstack([masked_blur(img[..., i], w, s) for i in range(3)])
         trace = (bg - img) @ CHANNELS                 # positive where the paper is darker
-        self.darkness = half(np.clip(trace, 0, None))  # keeps the front print, for font fitting
+        # for font fitting: the front print alone
+        self.darkness = half(np.clip(trace, 0, None)) * (half(ink) > .3)
         t = trace.copy()
         t[ink > 0] = 0
         g, vis = half(t), (half(ink) < .01).astype(np.float32)
@@ -315,6 +349,14 @@ class Page:
         self.vis = np.ascontiguousarray(vis[:, ::-1] if flip else vis).astype(np.float32)
         self.h, self.w = self.g.shape
         self.n = sfft.next_fast_len(self.w, real=True)
+
+    def _is_lit(self, ink):
+        """A page lit from behind shows a trace that is deep next to the front print."""
+        small = lambda a: cv2.resize(a.astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA)
+        y, ink = small(cv2.cvtColor(self.img.astype(np.uint8), cv2.COLOR_BGR2GRAY)), small(ink)
+        free = (ink < .01).astype(np.float32)
+        dark = masked_blur(y, free, .35 * LETTER) - y
+        return bool((ink > .9).any() and np.percentile(dark[free > 0], 99) > .12 * np.percentile(dark[ink > .3], 90))
 
     # positions: page pixels <-> internal half-resolution columns
     def col(self, x):
@@ -584,14 +626,14 @@ def rotate(img, deg):
     return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def best_rotation(img):
+def best_rotation(img, most=5.):
     s = 700 / img.shape[1]
     ink = (front_ink(cv2.resize(img, None, fx=1500 / img.shape[1], fy=1500 / img.shape[1])) > 0).astype(np.float32)
     ink = cv2.resize(ink, (700, int(img.shape[0] * s)), interpolation=cv2.INTER_AREA)
     def sharp(a):
         r = rotate(ink, a).sum(1)
         return float((np.diff(r) ** 2).sum())
-    a = max(np.arange(-5, 5.01, .25), key=sharp)
+    a = max(np.arange(-most, most + .01, .25), key=sharp)
     return float(max(np.arange(a - .25, a + .26, .05), key=sharp))
 
 
@@ -601,6 +643,7 @@ def cmd_clean(a):
     out.mkdir(parents=True, exist_ok=True)
     if a.corners:
         p = np.float32([[float(v) for v in c.split(",")] for c in a.corners])
+        p += .01 * (p.mean(0) - p)      # just inside the paper, so no strip of the desk gets in
         d = lambda i, j: float(np.linalg.norm(p[i] - p[j]))
         w, h = max(d(0, 1), d(3, 2)), max(d(0, 3), d(1, 2))
         W, H = a.width, int(a.width * h / w)
@@ -609,7 +652,8 @@ def cmd_clean(a):
     k = a.width / img.shape[1]
     if abs(k - 1) > .01:
         img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
-    deg = best_rotation(img) if a.rotate == "auto" else float(a.rotate)
+    # corners already level the page; what is left to turn is small
+    deg = best_rotation(img, 1. if a.corners else 5.) if a.rotate == "auto" else float(a.rotate)
     if abs(deg) > .02:
         img = rotate(img, deg)
     write_image(out / "page.png", img)
@@ -630,15 +674,6 @@ def cmd_clean(a):
 
 
 # ------------------------------------------------------------------ command: look
-def cores(mask, core):
-    """Keep only the blobs of a mask that contain a core."""
-    _, blob = cv2.connectedComponents(mask.astype(np.uint8))
-    good = np.zeros(blob.max() + 1, np.uint8)
-    good[blob[core & mask]] = 1
-    good[0] = 0
-    return good[blob]
-
-
 def eye_view(page, soft=1.):
     """The page as the eye wants it: trace in black, front print only tinted, in its true shape."""
     v = page.view
@@ -664,9 +699,11 @@ def eye_view(page, soft=1.):
 def cmd_look(a):
     page = Page(a.work, fonts=False)
     back = page.on_back if a.side == "auto" else a.side == "back"
-    pic = eye_view(page, a.soft)
+    pic = eye_view(page, max(a.soft, .3))
+    left, right = a.cols or (0, pic.shape[1])
+    pic = pic[:, left:right]
     top, end = a.rows or (0, pic.shape[0])
-    zoom = a.zoom * 1500 / pic.shape[1]
+    zoom = a.zoom * 1500 / page.img.shape[1]
     step = max(100, int(1100 / zoom))
     for old in page.dir.glob("look_*.png"):
         old.unlink()
@@ -730,8 +767,9 @@ def fit_widths(font, data, lam=150.):
 
 
 def crop(page, base, l, r):
-    b = int(base / 2)
-    return cv2.GaussianBlur(page.darkness, (0, 0), 1.2)[b - UP - 6:b + DOWN + 10, max(0, l - 10):r + 12].astype(np.float32)
+    d = cv2.copyMakeBorder(page.darkness, 40, 40, 0, 0, cv2.BORDER_CONSTANT)      # the line may touch the edge
+    b = int(base / 2) + 40
+    return cv2.GaussianBlur(d, (0, 0), 1.2)[b - UP - 6:b + DOWN + 10, max(0, l - 10):r + 12].astype(np.float32)
 
 
 def likeness(font, word, target):
@@ -819,6 +857,8 @@ def baseline_offsets(page, font, rows):
 
 def cmd_fontfit(a):
     case = load_case(a.work)
+    case["page"] = "page.png"
+    save_case(a.work, case)
     page = Page(a.work, fonts=False)
     rows = parse_front(a.text, case.get("front_bands", {}))
     names = a.fonts or [p.name for p in sorted((ASSETS / "fonts").glob("*.ttf"))]
@@ -949,6 +989,61 @@ def peaks(e, min_gap):
     return got, d
 
 
+def hidden_shape(page):
+    """How the hidden lines run across the page: five numbers for `bend` (slope, bow, how both change
+    down the page, skewed bow), how much sharper the lines get when levelled (1 = no better),
+    and how far they stand out from the same page read at wrong slopes (below 3 = no even rows)."""
+    k = 380 / page.w
+    small = lambda a: cv2.resize(a[:, ::-1] if page.flipped else a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    v = small(page.vis)
+    g = small(np.clip(page.g, 0, None) * page.vis) / np.maximum(v, 1e-3)
+    y, x = np.nonzero(v > .5)
+    some = np.random.default_rng(0).permutation(len(y))[:45000]     # plenty for a row profile, and quick
+    y, x = y[some], x[some]
+    if len(y) < 1000:
+        return [0.] * 5, 1., 0.
+    g, h = g[y, x], v.shape[0]
+    g = np.minimum(g, np.percentile(g, 99))
+    u, d = 2 * x / v.shape[1] - 1, 2 * y / h - 1
+    blur = lambda r, s: cv2.GaussianBlur(r.astype(np.float32)[:, None], (1, 0), sigmaX=1, sigmaY=s)[:, 0]
+
+    def sharp(q):
+        at = np.clip(y - bend(q, u, d) * 190, 0, h - 1.01)
+        i = at.astype(int)
+        f = at - i
+        n = np.bincount(i, 1 - f, h) + np.bincount(i + 1, f, h)
+        r = np.bincount(i, g * (1 - f), h) + np.bincount(i + 1, g * f, h)
+        full = n > .15 * n.max()
+        r = np.where(full, r / np.maximum(n, 1), 0)
+        r[~full] = np.median(r[full]) if full.any() else 0
+        return float(((blur(r, .7) - blur(r, 7)) ** 2 * n).sum())
+    q = max(([a, b, 0., 0., 0.] for a in np.arange(-.1, .101, .005) for b in np.arange(-.04, .041, .01)), key=sharp)
+    best, step = sharp(q), .008
+    while step > .0008:
+        better = False
+        for n in range(5):
+            for t in (-step, step):
+                new = [c + t * (m == n) for m, c in enumerate(q)]
+                if abs(new[n]) < .12 and sharp(new) > best * 1.002:
+                    q, best, better = new, sharp(new), True
+        if not better:
+            step /= 2
+    wrong = np.median([sharp([a, 0., 0., 0., 0.]) for a in np.arange(-.2, .201, .01)])
+    return [round(float(c), 4) for c in q], best / max(sharp([0.] * 5), 1e-9), best / max(wrong, 1e-9)
+
+
+def bend(q, u, d):
+    """Vertical shift of a hidden line, in half page widths, at u across and d down the page (-1 to 1)."""
+    return (q[0] + q[2] * d) * u + (q[1] + q[3] * d) * u * u + q[4] * u ** 3
+
+
+def level(img, q):
+    h, w = img.shape[:2]
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    u, d = 2 * x / w - 1, 2 * y / h - 1
+    return cv2.remap(img, x, (y + bend(q, u, d) * w / 2).astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
 def fill_gaps(rows):
     """Where evenly spaced lines have a hole of two or three steps, propose the missing ones."""
     steps = np.diff(rows)
@@ -968,6 +1063,21 @@ def cmd_lines(a):
     if not case.get("fonts"):
         sys.exit(tr("Run fontfit first", "نفّذ خطوة fontfit أولاً"))
     lang = language_for(case)
+    case.update(page="page.png", hidden_shape=None)
+    save_case(a.work, case)
+    page = Page(a.work, fonts=False)
+    q, gain, rows = hidden_shape(page)
+    if rows < 3 and gain < 1.5:
+        print(tr("Warning: the trace shows no evenly spaced rows. Most likely there is no hidden text here, or it is too faint to read. Lines listed below are probably paper grain",
+                 "تنبيه: لا تظهر في الأثر صفوف منتظمة. الأرجح أنه لا يوجد نص مخفي، أو أنه أخفت من أن يُقرأ. الأسطر المذكورة أدناه قد تكون من حبيبات الورق"))
+    gain = 1. if a.keep_shape else gain
+    if gain > 1.15:                 # the hidden sheet lies at its own angle, or bows: level its lines instead
+        case.update(page="page_level.png", hidden_shape=q)
+        write_image(page.dir / case["page"], np.clip(level(page.img, q), 0, 255).astype(np.uint8))
+        save_case(a.work, case)
+        slope, bow = -math.degrees(math.atan(q[0])), abs(q[1]) * page.w
+        print(tr(f"The hidden lines slope {slope:+.1f} degrees against the front ones and bow {bow:.0f} px. Positions now refer to {page.dir / case['page']}",
+                 f"الأسطر المخفية مائلة {abs(slope):.1f} درجة عن أسطر الوجه الأمامي ومقوّسة بمقدار {bow:.0f} بكسل. تُقاس المواضع الآن على الصورة: {page.dir / case['page']}"))
     both = {}
     for back in (False, True):
         page = Page(a.work, mirror=back)
@@ -1033,8 +1143,15 @@ def calibrate(page, lang, n=160):
     # Half the measured variance: this keeps points on the scale the verdict limits were set with.
     s2 = .5 * float((np.median(np.abs(z - np.median(z))) * 1.4826) ** 2)
     best.sort(reverse=True)
-    c = float(np.median([b for _, b in best[:max(12, len(best) // 40)]])) * .8
-    return max(c, .5), max(s2, .05)
+    lucky = float(np.median([b for _, b in best[:max(12, len(best) // 40)]])) * .8
+    # The luckiest matches overrate the strength. What the rows vary more than the paper between them,
+    # against how much drawn text varies, gives it directly.
+    def varies(top, end):
+        rows = [slice(max(0, int(b / 2) + top), int(b / 2) + end) for b in page.lines.values()]
+        return sum(float((page.g[r] ** 2 * page.vis[r]).sum()) for r in rows) / max(sum(float(page.vis[r].sum()) for r in rows), 1)
+    drawn = np.mean([(t[UP - 14:UP + 2] ** 2).sum() / (16 * (w + 4)) for x in words[:60] for w, t in [page.drawer.templates(x)[0]]])
+    c = float(np.sqrt(max(varies(-14, 2) - varies(9, 14), 0) / drawn))
+    return max(float(np.clip(c, .5 * lucky, 1.2 * lucky)), .5), max(s2, .05)
 
 
 def margins(page):
@@ -1046,8 +1163,11 @@ def margins(page):
     k = cv2.GaussianBlur(on.reshape(1, -1).astype(np.float32), (0, 0), 8)[0]
     lim = np.percentile(k, 5) + .45 * (np.percentile(k, 75) - np.percentile(k, 5))
     xs = np.where(k > lim)[0]
-    a, b = page.px(int(xs[0])), page.px(int(xs[-1]))
-    return [min(a, b), max(a, b)]
+    a, b = sorted((page.px(int(xs[0])), page.px(int(xs[-1]))))
+    bands = front_bands(page)
+    if b - a > 1.9 * page.w and bands:      # the whole page is no margin: the front print's is a better guess
+        a, b = int(np.percentile([r[3] for r in bands], 25)), int(np.percentile([r[4] for r in bands], 75))
+    return [a, b]
 
 
 # ------------------------------------------------------------------ command: test
@@ -1166,14 +1286,17 @@ def cmd_test(a):
 
 
 # ------------------------------------------------------------------ command: words
-def check_line(page, a):
+def check_line(page, a, several=False):
     """Stop early when the line or its limits can't be used."""
     if not page.lines or page.drawer is None:
         sys.exit(tr("Run fontfit and lines first", "نفّذ خطوتي fontfit وlines أولاً"))
-    if a.line not in page.lines:
-        sys.exit(tr(f"No line {a.line}. Line names: {', '.join(page.lines)}", f"لا يوجد سطر باسم {a.line}. أسماء الأسطر: {', '.join(page.lines)}"))
+    names = [a.line] if not several else list(page.lines) if a.line == "all" else a.line.split(",")
+    unknown = ", ".join(k for k in names if k not in page.lines)
+    if unknown:
+        sys.exit(tr(f"No line {unknown}. Line names: {', '.join(page.lines)}", f"لا يوجد سطر باسم {unknown}. أسماء الأسطر: {', '.join(page.lines)}"))
     if any(x is not None and not 0 <= x <= page.w * 2 for x in (a.right, a.left)):
         sys.exit(tr(f"--right and --left must be between 0 and {page.w * 2}", f"يجب أن تكون قيمتا --right و--left بين 0 و{page.w * 2}"))
+    return names
 
 
 def cmd_words(a):
@@ -1236,41 +1359,50 @@ def cmd_words(a):
 
 
 # ------------------------------------------------------------------ command: read
-def score_vocabulary(page, line, words):
-    """Points for every word, stretch and column of one line."""
-    win = [page.window(page.lines[line])]
-    out = np.full((len(words) * 3, page.w), -99., np.float16)
+def row_shapes(samples, n):
+    """The n row profiles that rebuild the sample templates best."""
+    a = np.concatenate(samples, 1)
+    return np.linalg.eigh(a @ a.T)[1][:, -n:].T.astype(np.float32)
+
+
+def score_vocabulary(page, lines, words, n=14):
+    """Points for every word, stretch and column of each line. Templates are squeezed from 44 rows to n
+    row shapes first, which changes the points by a percent or so and saves most of the time."""
+    some = [t for w in words[::max(1, len(words) // 400)] for _, t in page.drawer.templates(w)]
+    ink, sq = row_shapes(some, n), row_shapes([t * t for t in some], n)
+    win = [(np.tensordot(ink, g, 1), np.tensordot(sq, v, 1)) for g, v in (page.window(page.lines[k]) for k in lines)]
+    out = {k: np.full((len(words) * 3, page.w), -99., np.float16) for k in lines}
     width = np.zeros(len(words) * 3, int)
-    batch, at = [], []
-    def flush():
-        cov, vt = page.correlate(batch, win)[0]
-        for j, k in enumerate(at):
-            m = page.w - batch[j].shape[1] + 1
-            if m > 0:
-                out[k, :m] = page.points(cov[j, :m], vt[j, :m]) - STRETCH[k % 3][1]
-        batch.clear()
-        at.clear()
-    t0 = time.time()
-    for i, w in enumerate(words):
-        for v, (n, t) in enumerate(page.drawer.templates(w)):
-            batch.append(t)
-            at.append(i * 3 + v)
-            width[i * 3 + v] = n
-        if len(batch) >= 240:
-            flush()
-        if i and i % 5000 == 0:
-            print(tr(f"  scored {i} of {len(words)} words ({time.time() - t0:.0f} s)", f"  عدد الكلمات المفحوصة {i} من {len(words)}، والوقت بالثواني {time.time() - t0:.0f}"), file=sys.stderr, flush=True)
-    if batch:
-        flush()
+
+    def score(first, got):
+        cols = max(t.shape[1] for _, t in got)
+        a, b = np.zeros((len(got), n, cols), np.float32), np.zeros((len(got), n, cols), np.float32)
+        for i, (w, t) in enumerate(got):
+            width[first * 3 + i] = w
+            a[i, :, :t.shape[1]], b[i, :, :t.shape[1]] = ink @ t, sq @ (t * t)
+        fa, fb = np.conj(sfft.rfft(a, page.n)), np.conj(sfft.rfft(b, page.n))
+        for k, (g, v) in zip(lines, win):
+            cov = sfft.irfft(np.einsum("irf,rf->if", fa, g), page.n)
+            vt = np.maximum(sfft.irfft(np.einsum("irf,rf->if", fb, v), page.n), 0)
+            pts = page.points(cov, vt)
+            for i, (_, t) in enumerate(got):
+                m = page.w - t.shape[1] + 1
+                if m > 0:
+                    out[k][first * 3 + i, :m] = pts[i, :m] - STRETCH[i % 3][1]
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        # drawing stays on this thread (the font library isn't made for several), matching runs beside it
+        jobs = [pool.submit(score, i, [x for w in words[i:i + 80] for x in page.drawer.templates(w)]) for i in range(0, len(words), 80)]
+        for job in jobs:
+            job.result()
     return out, width
 
 
-def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=2, end_slack=8, n=8):
+def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=2, end_slack=8, n=30):
     """Beam search over word sequences between two columns."""
     size = page.w
-    slots = [[] for _ in range(size + 80)]
+    slots, order = [[] for _ in range(size + 80)], itertools.count()      # order settles ties
     for r in range(start - 6, start + 7):
-        slots[r + gap].append((-.15 * abs(r - start), 0., 0., 0, 0, None, None))
+        slots[r + gap].append((-.15 * abs(r - start), next(order), 0., 0, 0, None))
     rows = np.arange(len(width))
     word = np.repeat(ids, 3)
     prior = np.log(lang.p1[word])
@@ -1290,7 +1422,7 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
         ok = (x >= 0) & (x < size)
         a = np.full(len(width), -99., np.float32)
         a[ok] = s[rows[ok], x[ok]]
-        k = min(4000, len(a) - 1)
+        k = min(600, len(a) - 1)
         c = np.union1d(np.argpartition(-(a + weight * prior), k)[:k], np.argpartition(-a, k // 2)[:k // 2])
         c = c[a[c] > -60]
         if not len(c):
@@ -1304,26 +1436,24 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
                 if e < stop - end_slack:
                     continue
                 lst = slots[e]
-                new = (float(t[j]), h[1] + float(ca[j]), h[2] + float(lp[j]), h[4], int(cid[j]), h, (e, r))
-                if len(lst) < keep * 3:
-                    lst.append(new)
-                else:
-                    m = min(range(len(lst)), key=lambda q: lst[q][0])
-                    if lst[m][0] < new[0]:
-                        lst[m] = new
+                full = len(lst) >= keep * 3
+                if not full or lst[0][0] < t[j]:
+                    (heapq.heapreplace if full else heapq.heappush)(
+                        lst, (float(t[j]), next(order), h[2] + float(ca[j]), h[4], int(cid[j]), h))
     done = [(h[0] - .1 * abs(e - stop), h) for e in range(max(0, stop - end_slack), stop + end_slack + 1)
-            for h in slots[e] if h[6]]
+            for h in slots[e] if h[5]]
     done.sort(key=lambda t: -t[0])
     out, seen = [], set()
     for sc, h in done:
         words, g = [], h
-        while g[6]:
+        while g[5]:
             words.append(lang.words[g[4]])
             g = g[5]
-        text = " ".join(words[::-1])
+        words.reverse()
+        text = " ".join(words)
         if text not in seen:
             seen.add(text)
-            out.append((sc, h[1], text))
+            out.append((sc, h[2], text))
             if len(out) >= n:
                 break
     return out
@@ -1331,7 +1461,7 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
 
 def cmd_read(a):
     page = Page(a.work)
-    check_line(page, a)
+    names = check_line(page, a, several=True)
     bias = Path(a.phrases).read_text("utf-8-sig").splitlines() if a.phrases else None
     lang = language_for(page.case, bias)
     if lang is None:
@@ -1343,22 +1473,24 @@ def cmd_read(a):
     pool = [i for i in range(1, min(a.vocab, lang.size))] + list(range(lang.size, len(lang.words)))
     font = page.drawer.fonts[0]
     pool = [i for i in pool if font.covers(lang.words[i]) and page.drawer.width(lang.words[i]) >= 5]
-    s, width = score_vocabulary(page, a.line, [lang.words[i] for i in pool])
-    rows = []
-    for gap in [int(g) for g in a.gaps.split(",")]:
-        rows += [(sc, ac, gap, t) for sc, ac, t in decode(page, lang, s, width, np.array(pool), start, stop, gap, a.weight)]
-    rows.sort(key=lambda t: -t[0])
-    seen = set()
-    print(tr(f"Best automatic readings of {a.line} (points = fit to the trace alone)", f"أفضل القراءات الآلية للسطر {a.line} (النقاط تقيس التطابق مع الأثر)"))
-    for sc, ac, gap, t in rows:
-        if t in seen:
-            continue
-        seen.add(t)
-        print(tr(f"  {ac:6.0f}  {t}", f"  النقاط {ac:.0f}: {t}"))
-        if len(seen) >= a.top:
-            break
-    if not seen:
-        print(tr("  nothing fitted between those edges", "  لا توجد قراءة مناسبة بين هذين الحدّين"))
+    points = {}
+    for i, k in enumerate(names):
+        if i % 6 == 0:                  # six lines at a time share the work and still fit in memory
+            points, width = score_vocabulary(page, names[i:i + 6], [lang.words[j] for j in pool])
+        rows, seen = [], set()
+        for gap in [int(g) for g in a.gaps.split(",")]:
+            rows += decode(page, lang, points[k], width, np.array(pool), start, stop, gap, a.weight)
+        rows.sort(key=lambda t: -t[0])
+        print(tr(f"Best automatic readings of {k} (points = fit to the trace alone)", f"أفضل القراءات الآلية للسطر {k} (النقاط تقيس التطابق مع الأثر)"))
+        for _, ac, t in rows:
+            if t in seen:
+                continue
+            seen.add(t)
+            print(tr(f"  {ac:6.0f}  {t}", f"  النقاط {ac:.0f}: {t}"), flush=True)
+            if len(seen) >= a.top:
+                break
+        if not seen:
+            print(tr("  nothing fitted between those edges", "  لا توجد قراءة مناسبة بين هذين الحدّين"))
     print(tr("Leads only: on badly hidden lines this produces fluent nonsense. Put anything promising through `test`.", "هذه اقتراحات لا نتائج: قد تكون الجملة سليمة لغوياً وغير موجودة في الصفحة. اختبرها بالأمر test"))
 
 
@@ -1441,6 +1573,7 @@ def main(argv=None):
     q.add_argument("work")
     q.add_argument("--side", choices=("auto", "separate", "back"), default="auto", help=tr("back unmirrors text printed on the back", "back تعكس الصورة لقراءة نص مطبوع على ظهر الورقة"))
     q.add_argument("--rows", nargs=2, type=int, metavar=("y1", "y2"), help=tr("only this part of the page", "هذا الجزء من الصفحة فقط"))
+    q.add_argument("--cols", nargs=2, type=int, metavar=("x1", "x2"), help=tr("only this part of the width", "هذا الجزء من عرض الصفحة فقط"))
     q.add_argument("--zoom", type=float, default=1.5)
     q.add_argument("--soft", type=float, default=1., help=tr("more smooths a grainy trace (try 2)", "قيمة أكبر تنعّم الأثر المحبّب، جرّب 2"))
     q.set_defaults(run=cmd_look)
@@ -1457,6 +1590,7 @@ def main(argv=None):
     q.add_argument("work")
     q.add_argument("--side", choices=("auto", "separate", "back"), default="auto")
     q.add_argument("--threshold", type=float, default=.3, help=tr("lower finds fainter lines", "قيمة أقل تكشف أسطراً أخفت"))
+    q.add_argument("--keep-shape", action="store_true", help=tr("do not level sloping or bowed hidden lines", "إبقاء ميلان الأسطر المخفية وتقوّسها كما هو"))
     q.add_argument("--floor", type=float, default=2.3, help=argparse.SUPPRESS)
     q.set_defaults(run=cmd_lines)
 
@@ -1482,7 +1616,7 @@ def main(argv=None):
 
     q = sub.add_parser("read", help=tr("suggest readings of a whole line (slow, leads only)", "اقتراح قراءات لسطر كامل"))
     q.add_argument("work")
-    q.add_argument("--line", required=True)
+    q.add_argument("--line", required=True, help=tr("one line, several like L4,L7, or all", "سطر واحد، أو عدة أسطر مثل L4,L7، أو all لكل الأسطر"))
     q.add_argument("--right", type=int, help=tr("x where the text starts (default: text margin)", "موضع بداية النص"))
     q.add_argument("--left", type=int, help=tr("x where the text ends (default: text margin)", "موضع نهاية النص"))
     q.add_argument("--gaps", default="3,5,7", help=tr("word spacings to try, in half pixels (each also covers +-2)", "المسافات المجرّبة بين الكلمات"))
