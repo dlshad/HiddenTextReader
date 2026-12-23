@@ -1370,7 +1370,10 @@ def main(argv=None):
     q.set_defaults(run=cmd_picture)
 
     a = p.parse_args(argv)
-    a.run(a)
+    try:
+        a.run(a)
+    except FileNotFoundError as e:
+        sys.exit(tr(f"File not found: {e.filename}", f"الملف غير موجود: {e.filename}"))
 
 
 if __name__ == "__main__":
