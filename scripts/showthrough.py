@@ -99,6 +99,15 @@ def save_case(folder, case):
 
 
 # ------------------------------------------------------------------ drawing words
+MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")      # Arabic vowel marks and stretching line
+NUMBERS = re.compile(r"\d+(?:[.,/:\u066b\u066c]\d+)*|\D+")   # splits text into numbers and the rest
+
+
+def core(word):
+    """The word without the punctuation around it."""
+    return word.strip("().,\u060c:;\u061b\u00ab\u00bb\"'!?\u061f") or word
+
+
 class Font:
     """Shapes text with HarfBuzz and draws it with FreeType, with adjustable letter widths."""
     REF = 64
@@ -116,13 +125,18 @@ class Font:
         self._bitmaps = {}
 
     def _shape(self, text):
-        buf = hb.Buffer()
-        buf.add_str(text)
-        buf.guess_segment_properties()
-        hb.shape(self.hb, buf)
-        u = self.upm
-        return tuple((i.codepoint, p.x_advance / u, p.x_offset / u, p.y_offset / u)
-                     for i, p in zip(buf.glyph_infos, buf.glyph_positions))
+        # numbers inside right-to-left text still run left to right, so they are shaped apart
+        rtl, out, u = re.search("[\u0590-\u08ff]", text), [], self.upm
+        for part in reversed(NUMBERS.findall(text)) if rtl else [text]:
+            buf = hb.Buffer()
+            buf.add_str(part)
+            buf.guess_segment_properties()
+            if rtl:
+                buf.direction = "ltr" if part[0].isdigit() else "rtl"
+            hb.shape(self.hb, buf)
+            out += [(i.codepoint, p.x_advance / u, p.x_offset / u, p.y_offset / u)
+                    for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+        return tuple(out)
 
     def covers(self, text):
         return all(g for g, *_ in self.shape(text))
@@ -205,10 +219,15 @@ class Drawer:
         """Mean width at half resolution."""
         return float(np.mean([f.width(text) for f in self.fonts])) * .5
 
+    def able(self, word):
+        """The fonts that have every character of a word."""
+        return [f for f in self.fonts if f.covers(word)]
+
     def templates(self, text):
-        widths = [f.width(text) * .5 for f in self.fonts]
+        fonts = self.able(text) or self.fonts
+        widths = [f.width(text) * .5 for f in fonts]
         mean = float(np.mean(widths))
-        pics = [f.draw(text) for f in self.fonts]
+        pics = [f.draw(text) for f in fonts]
         out = []
         for stretch, _ in STRETCH:
             w = mean * stretch
@@ -334,8 +353,7 @@ class Page:
         if (text, line) not in self.cache:
             if not hasattr(self, "_win"):
                 self._win = {k: self.window(b) for k, b in self.lines.items()}
-            core = text.strip("().,\u060c:;\u061b\u00ab\u00bb\"'!?\u061f") or text
-            tm = self.drawer.templates(core)
+            tm = self.drawer.templates(core(text))
             res = self.correlate([t for _, t in tm], list(self._win.values()))
             for (cov, vt), name in zip(res, self._win):
                 out = []
@@ -433,7 +451,7 @@ class Language:
         extra, seqs = [], []
         self.index = {w: i for i, w in enumerate(self.words)}
         for s in bias or []:
-            seq = re.findall(r"\w+", s)
+            seq = re.findall(r"\w+", MARKS.sub("", s))
             for w in seq:
                 if w not in self.index:
                     self.index[w] = len(self.words)
@@ -490,7 +508,7 @@ class Language:
         return np.log(p + 1e-12)
 
     def ids(self, text):
-        return [self.index.get(w, len(self.words) - 1) for w in text.split()]
+        return [self.index.get(w, len(self.words) - 1) for w in MARKS.sub("", text).split()]
 
 
 def language_for(case, bias=None):
@@ -842,7 +860,7 @@ def common_words(page, lang, n=70, lo=22, hi=75):
         pool = [w for w in lang.words[1:700] if len(w) > 1]
     front = [w.strip("().,\u060c:;") for _, t in page.case.get("front_text", []) for w in t.split()]
     pool = list(dict.fromkeys(pool + [w for w in front if len(w) > 2]))
-    pool = [w for w in pool if lo <= page.drawer.width(w) <= hi]
+    pool = [w for w in pool if page.drawer.able(w) and lo <= page.drawer.width(w) <= hi]
     random.Random(1).shuffle(pool)
     return pool[:n]
 
@@ -1067,6 +1085,11 @@ def cmd_test(a):
         print("line     points | same words    unrelated   same words | verdict")
         print("                | other lines   sentences   shuffled   |")
     for it in items:
+        lost = [w for w in it["text"].split() if not page.drawer.able(core(w))]
+        if lost:
+            print(tr(f"{it['line']:<8} NOT tested, the fonts lack characters of: {' '.join(lost)}   Leave them out, or give fontfit a font that has them",
+                     f"السطر {it['line']}: لم تُختبر العبارة، فالخطوط المستخدمة تنقصها حروف أو أرقام في: {' '.join(lost)}. احذفها أو حدّد لخطوة fontfit خطاً يحتويها"))
+            continue
         r = evaluate(page, it, sentences)
         if r is None:
             print(tr(f"{it['line']:<8} doesn't fit in the space given: {it['text']}", f"لا تتسع المساحة لهذه العبارة: {it['text']}"))
