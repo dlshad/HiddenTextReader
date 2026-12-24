@@ -69,6 +69,7 @@ The table was last run on Windows 11 with Python 3.14, the earlier tests on Linu
 | `case.json` | `ink_level` | Default 0.42. Lower it to mask more of the front print. Raise it to about 0.6 if a strong hidden trace is being masked as front print. |
 | `case.json` | `language` | Word list file, or `none` |
 | `lines` | `--keep-shape` | Don't level hidden lines that slope or bow against the front ones |
+| `lines` | `--tilt` | Slope of the hidden lines in degrees, when the one found is wrong or missing |
 | `lines` | `--threshold` | Default 0.3. Raise it if noise is being labelled as lines. |
 | `read` | `--weight` | Default 2. Lower trusts the picture more, higher trusts language more. |
 | `read` | `--vocab` | Default 30000 common words. Higher is slower. |

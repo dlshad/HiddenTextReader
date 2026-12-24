@@ -1197,15 +1197,18 @@ def cmd_lines(a):
     if grain:
         print(tr("Warning: the trace shows no evenly spaced rows. Most likely there is no hidden text here, or it is too faint to read. The lines marked in lines.png are probably paper grain",
                  "تنبيه: لا تظهر في الأثر صفوف منتظمة. الأرجح أنه لا يوجد نص مخفي، أو أنه أخفت من أن يُقرأ. الأسطر المعلّمة في lines.png قد تكون من حبيبات الورق"))
-    if not page.lit and not a.keep_shape:       # too faint to follow bends: a sheet behind lies at one plain angle
+    if a.tilt is not None or not page.lit and not a.keep_shape:     # too faint to follow bends: a sheet behind lies at one plain angle
         gain = 1.
-        slope, clear = slant(page)
-        if clear > 3.5 and abs(slope) > .002:
+        slope, clear = slant(page) if a.tilt is None else (-math.tan(math.radians(a.tilt)), 99.)
+        if clear > 2.4 and abs(slope) > .002:       # shuffled traces stay below 1.6, blank pages below 2.4
             case.update(page="page_level.png", hidden_tilt=round(math.degrees(math.atan(slope)), 2))
             write_image(page.dir / case["page"], np.clip(turn(page.img, slope), 0, 255).astype(np.uint8))
             save_case(a.work, case)
             print(tr(f"The hidden lines slope {-case['hidden_tilt']:+.1f} degrees against the front ones. Positions now refer to {page.dir / case['page']}",
                      f"الأسطر المخفية مائلة {abs(case['hidden_tilt']):.1f} درجة عن أسطر الوجه الأمامي. تُقاس المواضع الآن على الصورة: {page.dir / case['page']}"))
+            if clear < 3.5:
+                print(tr("That angle is not certain. If the rows in lines.png don't lie level, set it yourself with --tilt, or leave it out with --keep-shape",
+                         "هذه الزاوية غير مؤكدة. إن لم تكن الصفوف أفقية في lines.png فحدّدها بنفسك بالخيار --tilt، أو ألغها بالخيار --keep-shape"))
     gain = 1. if a.keep_shape else gain
     if gain > 1.15:                 # the hidden sheet lies at its own angle, or bows: level its lines instead
         case.update(page="page_level.png", hidden_shape=q)
@@ -1832,6 +1835,7 @@ def main(argv=None):
     q.add_argument("--side", choices=("auto", "separate", "back"), default="auto")
     q.add_argument("--threshold", type=float, default=.3, help=tr("lower finds fainter lines", "قيمة أقل تكشف أسطراً أخفت"))
     q.add_argument("--keep-shape", action="store_true", help=tr("do not level sloping or bowed hidden lines", "إبقاء ميلان الأسطر المخفية وتقوّسها كما هو"))
+    q.add_argument("--tilt", type=float, help=tr("slope of the hidden lines in degrees, when the one found is wrong (sign as `lines` prints it)", "ميلان الأسطر المخفية بالدرجات إن كان المحسوب خاطئاً (بالإشارة التي يطبعها lines)"))
     q.add_argument("--floor", type=float, default=2.3, help=argparse.SUPPRESS)
     q.set_defaults(run=cmd_lines)
 

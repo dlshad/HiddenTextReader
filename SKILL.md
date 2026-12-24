@@ -78,13 +78,14 @@ This reports whether the text is on a separate sheet or on the back, and labels 
 
 View `work/lines.png`. Real lines are evenly spaced. Remove labels that break the spacing or only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json` (UTF-8). A few pixels matter, and everything below builds on these positions, so settle them first. Labels "guessed from the spacing" are usually short last lines of a paragraph. `margins` there says where the hidden text starts and ends, and `read` builds on it: correct it if the picture shows otherwise.
 
+- If rows of smudges in `work/lines.png` still run at an angle to the orange lines, give the slope yourself, in degrees: `lines work --tilt 5.4` (plus or minus: the one that makes the rows level). A blank or creased lower part of the page can hide the slope, so leave it out with `--corners` in `clean`.
 - If it warns that the trace shows no evenly spaced rows and `look` shows only grain, stop. Report that nothing can be read.
 - If it names another side than the one you could read in `look`, your eye is right: run it again with `--side separate` or `--side back`.
 - If it can't tell which way round the text is, it takes a separate sheet, which is far more common without light behind the page. Try your phrases with `--side separate` and with `--side back`.
 
 ### 6. Get candidate wording
 
-Use several sources. They fail in different ways. Start the first two together, in the background, before writing anything:
+Use several sources. They fail in different ways. Start these two in the background, and write your own sentences (below) while they run, three to four minutes together:
 
 ```bash
 python scripts/showthrough.py rank work assets/phrases_ar.txt --top 3
@@ -96,7 +97,7 @@ The first tries 1,100 bundled sentences from Arabic contracts, letters, notices 
 On a page lit only from the front, finding the wording is the hard part: the right words nearly always win in `test` once you try them, unless the line runs under front print.
 
 - **Your knowledge of the document type, in bulk.** Write 200 to 300 whole sentences that documents of a few likely kinds would contain, one per line without line names, and run `python scripts/showthrough.py rank work mine.txt`. In well under a minute it lists, for every line, the phrases that fit best for their width. Most lists show nonsense: look for the same subject coming up on several lines, and for leads above 3 with four or more words. Then write 50 to 100 new sentences on that subject, in different wordings for each line, and rank again. Keep going until nothing new turns up. This is the most productive source on photos lit from the front. If two rounds bring no subject that repeats and `test` supports none of it, the trace is too weak: stop and report that nothing can be read.
-- **Automatic reading**, one to two minutes for a whole page. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and for the same subject turning up on several lines. Of the "clearest single words" with 20 points or more, about one in five is right. Put these leads in phrases and test them.
+- **Automatic reading**, two to four minutes for a whole page. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and for the same subject turning up on several lines. Of the "clearest single words" with 20 points or more, about one in five is right. Put these leads in phrases and test them.
 - **Automatic reading again, with your own sentences:** add `--phrases mine.txt`. This helps most on lines nobody has guessed. `--before "words"` carries on from words already read at the start of a line.
 - **Single gaps:** `python scripts/showthrough.py words work --line L4 --right 900 --left 810 --before "..." --after "..."`
 
@@ -131,7 +132,7 @@ Points are a relative score, not a percentage. Words printed in `[ ]` have littl
 
 "Possible, not proven" covers the whole phrase, so the whole phrase goes in brackets, however well one of its words fits your idea of the document.
 
-SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. The more versions you have tried, the larger the lead you should ask for. After hundreds, one SUPPORTED line that no other line agrees with is a guess, and it goes in brackets.
+SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, or 10 on a page lit only from the front, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. On a page lit only from the front this matters most: in measurements, even inside a correct sentence, some other word fitted the ink as well as the right one half of the time. So write there without brackets only words that the rest of the phrase forces ("the first party" against "the second party" is not forced), and bracket every word you picked from several that made sense. The more versions you have tried, the larger the lead you should ask for. After hundreds, one SUPPORTED line that no other line agrees with is a guess, and it goes in brackets.
 
 ### 8. Show the evidence
 
