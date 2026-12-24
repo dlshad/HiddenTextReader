@@ -32,9 +32,13 @@ The trace is then a few grey levels deep, so `lines` works differently from a pa
 - Rows are found by how dark they are as well as by their letters.
 - Text on the back must fit 1.1 times better than text on a separate sheet. On our photos separate sheets reached 1.08.
 
+## Where the hidden text starts and ends
+
+`lines` compares the rows with the paper between them, column by column, in darkness and in roughness. The text starts and ends where that difference changes most. On 31 test photos the start came out within 40 pixels on 28. `read` starts each line there, give or take 80 pixels. `rank` doesn't depend on it.
+
 ## Ranking many phrases
 
-`rank` compares hundreds of phrases with every line at once. For each phrase it takes the words that fit from the margin on, and asks how far their points stand above those of other phrases of the same width. The other phrases are the rest of your list and the sentences in `assets/control_sentences.txt`, so a long list also makes a better comparison. Among hundreds of wrong phrases the best one still leads by 3 to 5, so `rank` only suggests. `test` decides.
+`rank` compares hundreds of phrases with every line at once. For each phrase it takes the words that fit from its beginning on, anywhere on the side where reading starts, and asks how far their points stand above those of other phrases of the same width. The other phrases are the rest of your list and the sentences in `assets/control_sentences.txt`, so a long list also makes a better comparison. Among hundreds of wrong phrases the best one still leads by 3 to 5, so `rank` only suggests. `test` decides.
 
 ## Test results
 
@@ -66,7 +70,7 @@ The table was last run on Windows 11 with Python 3.14, the earlier tests on Linu
 | `case.json` | `language` | Word list file, or `none` |
 | `lines` | `--keep-shape` | Don't level hidden lines that slope or bow against the front ones |
 | `lines` | `--threshold` | Default 0.3. Raise it if noise is being labelled as lines. |
-| `read` | `--weight` | Default 1. Lower trusts the picture more, higher trusts language more. |
+| `read` | `--weight` | Default 2. Lower trusts the picture more, higher trusts language more. |
 | `read` | `--vocab` | Default 30000 common words. Higher is slower. |
 
 ## Word statistics

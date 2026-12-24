@@ -30,7 +30,7 @@ import random
 import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import zlib
 from pathlib import Path
 
@@ -1298,19 +1298,35 @@ def calibrate(page, lang, seen, n=160):
 
 
 def margins(page):
-    g = np.abs(np.diff(page.g, axis=1, prepend=0)) * page.vis
-    on, off = np.zeros(page.w), np.zeros(page.w)
-    for b in page.lines.values():
-        y = int(b / 2)
-        on += g[max(0, y - 14):y + 4].sum(0) / (page.vis[max(0, y - 14):y + 4].sum(0) + 4)
-    k = cv2.GaussianBlur(on.reshape(1, -1).astype(np.float32), (0, 0), 8)[0]
-    lim = np.percentile(k, 5) + .45 * (np.percentile(k, 75) - np.percentile(k, 5))
-    xs = np.where(k > lim)[0]
-    a, b = sorted((page.px(int(xs[0])), page.px(int(xs[-1]))))
-    bands = front_bands(page)
-    if b - a > 1.9 * page.w and bands:      # the whole page is no margin: the front print's is a better guess
-        a, b = int(np.percentile([r[3] for r in bands], 25)), int(np.percentile([r[4] for r in bands], 75))
-    return [a, b]
+    """Where the hidden text block starts and ends across the page: the places where the rows, against the paper
+    between them, change the most. Both darkness and roughness count, next to the edge and over a wider stretch."""
+    w, x = page.w, np.arange(page.w + 1)
+    starts, ends = np.zeros(w + 1), np.zeros(w + 1)
+    for f in (page.g, page.g ** 2):
+        sums = np.zeros((4, w))                 # on the rows: total and visible, between them: total and visible
+        for b in page.lines.values():
+            y = int(b / 2)
+            for i, top, end in ((0, -13, 2), (2, 7, 13), (2, -26, -20)):
+                s = slice(max(0, y + top), max(0, y + end))
+                sums[i] += (f[s] * page.vis[s]).sum(0)
+                sums[i + 1] += page.vis[s].sum(0)
+        run = np.c_[np.zeros(4), np.cumsum(sums, 1)]
+
+        def excess(i, j):
+            on, n, off, m = run[:, np.clip(j, 0, w)] - run[:, np.clip(i, 0, w)]
+            ok = (n > 60) & (m > 40)
+            return np.where(ok, on / np.maximum(n, 1) - off / np.maximum(m, 1), 0), np.where(ok, n, 0)
+
+        def step(inside, outside):
+            (a, n), (b, m) = inside, outside
+            m = np.maximum(m, 200)
+            v = (a - b) * np.sqrt(n * m / (n + m))
+            return v / max(float(v.std()), 1e-9)
+        for near in (70, 300):
+            starts += step(excess(x - near, x), excess(x, x + 60))
+            ends += step(excess(x, x + near), excess(x - 60, x))
+    start, end = int(.6 * w), int(.4 * w)
+    return sorted((page.px(start + int(np.argmax(starts[start:w - 4]))), page.px(4 + int(np.argmax(ends[4:end])))))
 
 
 # ------------------------------------------------------------------ command: test
@@ -1448,15 +1464,14 @@ def cmd_rank(a):
     others = [s for s in rows(CONTROLS) if able(s)]
     if not mine or len(mine) + len(others) < 20:
         sys.exit(tr("Too few phrases to compare. Write at least 20", "العبارات قليلة ولا تكفي للمقارنة. اكتب 20 على الأقل"))
-    m = page.case.get("margins", [60, page.w * 2 - 60])
-    x = a.right if a.right is not None else m[0] if page.flipped else m[1]
-    slack = 80 if a.right is None else 12
+    # without a start given, a phrase may begin anywhere on the side where reading starts
+    span = (page.px(int(.6 * page.w)), page.px(page.w - 1)) if a.right is None else (a.right - 12, a.right + 12)
     plain = {s: " ".join(filter(None, map(core, s.split()))) for s in mine + others}
     vocab = sorted({w for s in plain.values() for w in s.split()})
     points, width = score_vocabulary(page, names, vocab)
     for k in names:
         page.cache = {(w, k): [(width[i * 3 + j], points[k][i * 3 + j].astype(np.float32) + STRETCH[j][1]) for j in range(3)] for i, w in enumerate(vocab)}
-        found = {s: page.openings(t, k, (x - slack, x + slack)) for s, t in plain.items()}
+        found = {s: page.openings(t, k, span) for s, t in plain.items()}
         ends, pts = np.array([o for f in found.values() for o in f] or [(0, 0)]).T
         best = []
         for s in mine:
@@ -1657,8 +1672,23 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
 
 
 def cmd_read(a):
+    names = check_line(Page(a.work), a, several=True)
+    jobs = max(1, min(6, (os.cpu_count() or 1) // 3, len(names)))
+    if jobs == 1:
+        for text in read_lines(a, names):
+            print(text, flush=True)
+    else:
+        # neighbouring lines go to different processes, and the answers are printed in the order of the page
+        with ProcessPoolExecutor(jobs) as pool:
+            done = list(pool.map(read_lines, [a] * jobs, [names[i::jobs] for i in range(jobs)]))
+        for i in range(len(names)):
+            print(done[i % jobs][i // jobs], flush=True)
+    print(tr("Leads only: on badly hidden lines this produces fluent nonsense. Put anything promising through `test`.", "هذه اقتراحات لا نتائج: قد تكون الجملة سليمة لغوياً وغير موجودة في الصفحة. اختبرها بالأمر test"))
+
+
+def read_lines(a, names):
+    """The automatic readings of some lines, as one printable text for each."""
     page = Page(a.work)
-    names = check_line(page, a, several=True)
     bias = Path(a.phrases).read_text("utf-8-sig").splitlines() if a.phrases else None
     lang = language_for(page.case, bias)
     if lang is None:
@@ -1667,25 +1697,26 @@ def cmd_read(a):
     first, last = (m[0], m[1]) if page.flipped else (m[1], m[0])
     start = page.col(a.right if a.right is not None else first)
     stop = page.col(a.left if a.left is not None else last)
-    pool = [i for i in range(1, min(a.vocab, lang.size))] + list(range(lang.size, len(lang.words)))
+    # the common words, and every word of the user's and the bundled sentences however rare it is
+    pool = sorted({*range(1, min(a.vocab, lang.size)), *np.flatnonzero(lang.b1).tolist(), *range(lang.size, len(lang.words))})
     font = page.drawer.fonts[0]
     pool = [i for i in pool if font.covers(lang.words[i]) and page.drawer.width(lang.words[i]) >= 5]
-    points, before = {}, lang.ids(a.before) if a.before else ()
+    points, before, texts = {}, lang.ids(a.before) if a.before else (), []
     for i, k in enumerate(names):
         if i % 6 == 0:                  # six lines at a time share the work and still fit in memory
             points, width = score_vocabulary(page, names[i:i + 6], [lang.words[j] for j in pool])
         rows, seen = [], set()
         for gap in [int(g) for g in a.gaps.split(",")]:
             # the measured margins are rough, and lines may begin with a number or end early
-            rows += decode(page, lang, points[k], width, np.array(pool), start, stop, gap, a.weight, before=before,
+            rows += decode(page, lang, points[k], width, np.array(pool), start, stop, gap, a.weight, tol=5, before=before,
                            start_slack=40 if a.right is None else 6, end_slack=40 if a.left is None else 8)
         rows.sort(key=lambda t: -t[0])
-        print(tr(f"Best automatic readings of {k} (points = fit to the trace alone)", f"أفضل القراءات الآلية للسطر {k} (النقاط تقيس التطابق مع الأثر)"))
+        out = [tr(f"Best automatic readings of {k} (points = fit to the trace alone)", f"أفضل القراءات الآلية للسطر {k} (النقاط تقيس التطابق مع الأثر)")]
         for _, ac, t, each in rows:
             if t in seen:
                 continue
             seen.add(t)
-            print(tr(f"  {ac:6.0f}  {t}", f"  النقاط {ac:.0f}: {t}"), flush=True)
+            out.append(tr(f"  {ac:6.0f}  {t}", f"  النقاط {ac:.0f}: {t}"))
             if len(seen) >= a.top:
                 break
         strong = {}
@@ -1694,10 +1725,11 @@ def cmd_read(a):
                 strong[w] = max(strong.get(w, 0), p)
         strong = sorted(((p, w) for w, p in strong.items() if p >= 15 and len(w) > 3), reverse=True)[:8]
         if strong:
-            print(tr("  clearest single words: ", "  أوضح الكلمات منفردة: ") + "  ".join(f"{w} {p}" for p, w in strong), flush=True)
+            out.append(tr("  clearest single words: ", "  أوضح الكلمات منفردة: ") + "  ".join(f"{w} {p}" for p, w in strong))
         if not seen:
-            print(tr("  nothing fitted between those edges", "  لا توجد قراءة مناسبة بين هذين الحدّين"))
-    print(tr("Leads only: on badly hidden lines this produces fluent nonsense. Put anything promising through `test`.", "هذه اقتراحات لا نتائج: قد تكون الجملة سليمة لغوياً وغير موجودة في الصفحة. اختبرها بالأمر test"))
+            out.append(tr("  nothing fitted between those edges", "  لا توجد قراءة مناسبة بين هذين الحدّين"))
+        texts.append("\n".join(out))
+    return texts
 
 
 # ------------------------------------------------------------------ command: picture
@@ -1837,7 +1869,7 @@ def main(argv=None):
     q.add_argument("--right", type=int, help=tr("x where the text starts (default: text margin)", "موضع بداية النص"))
     q.add_argument("--left", type=int, help=tr("x where the text ends (default: text margin)", "موضع نهاية النص"))
     q.add_argument("--before", help=tr("words already read just before --right, to carry on from them", "كلمات قُرئت قبل --right مباشرة لمتابعة القراءة بعدها"))
-    q.add_argument("--gaps", default="3,5,7", help=tr("word spacings to try, in half pixels (each also covers +-2)", "المسافات المجرّبة بين الكلمات"))
+    q.add_argument("--gaps", default="7", help=tr("word spacings to try, in half pixels (each also covers +-5)", "المسافات المجرّبة بين الكلمات"))
     q.add_argument("--vocab", type=int, default=30000, help=tr("how many of the most common words to try", "عدد الكلمات الشائعة المستخدمة"))
     q.add_argument("--phrases", help=tr("file of phrases typical for this kind of document", "ملف عبارات شائعة في هذا النوع من الوثائق"))
     q.add_argument("--weight", type=float, default=2.)
