@@ -60,7 +60,7 @@ The new readings are of mostly the same pages, and in both columns the rows stoo
 | Orange | 4 of 7 (57 %) | 55 of 122 (45 %) |
 | Red | 10 of 20 (50 %) | 55 of 128 (43 %) |
 
-The order holds, the figures of the first table don't. 6 of the 12 wrong green words came from one English page. The lead alone can't replace the brackets: most words with a low lead are right too.
+Without light behind, the figures of the first table don't hold. 6 of the 12 wrong green words came from one English page. Both tables count list numbers as words; without them the last column reads 86, 64, 42 and 43 %, so there orange and red are worth the same. The lead alone can't replace the brackets: most words with a low lead are right too.
 
 ## Test results
 
