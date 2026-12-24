@@ -1898,9 +1898,9 @@ def draw_colours(page, rows):
     size, place = view.shape[1], lambda x: 2 * page.w - x if page.on_back else x
     texts = [(tr("Trace on top, the reading below. The line under a word says how sure it is:",
                  "الأثر في الأعلى والقراءة تحته، والخط تحت الكلمة يبيّن مدى الثقة بها"), (30, 30, 30)),
-             (tr("green: almost sure", "أخضر، شبه مؤكدة"), SURE["green"]), (tr("blue: likely", "أزرق، مرجّحة"), SURE["blue"]),
-             (tr("orange: a guess, more often right than wrong", "برتقالي، تخمين يصيب أكثر مما يخطئ"), SURE["orange"]),
-             (tr("red: a weak guess, wrong about half of the time", "أحمر، تخمين ضعيف يخطئ في نصف الحالات تقريباً"), SURE["red"]),
+             (tr("green: the surest", "أخضر، الأكثر ثقة"), SURE["green"]), (tr("blue: less sure", "أزرق، أقل ثقة"), SURE["blue"]),
+             (tr("orange: a guess", "برتقالي، تخمين"), SURE["orange"]),
+             (tr("red: a weak guess", "أحمر، تخمين ضعيف"), SURE["red"]),
              (tr("grey: not read", "رمادي، غير مقروء"), (120, 120, 120))]
     head = np.full((14 + 40 * len(texts), size, 3), 255, np.uint8)
     for i, (text, colour) in enumerate(texts):

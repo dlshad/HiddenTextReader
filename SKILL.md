@@ -150,7 +150,7 @@ L5: [unreadable] some words [unreadable]
 python scripts/showthrough.py picture work --reading reading.txt
 ```
 
-Green is almost sure and blue likely; both stand without brackets. Orange and red are the bracketed guesses, red the weak ones, and grey was not read. The colours build on your brackets, so they are only as honest as those: never take brackets off to turn a word green. In the text itself the brackets stay, because colours are lost when it is copied.
+Green is the surest and blue less sure; both stand without brackets. Orange and red are the bracketed guesses, red the weak ones, and grey was not read. On new pages with light behind, nearly every green and blue word was right. Lit only from the front, about four of five green words were right and three of five blue ones, so tell the user which kind of photo it is. The colours build on your brackets, so they are only as honest as those: never take brackets off to turn a word green. In the text itself the brackets stay, because colours are lost when it is copied.
 
 ## Reporting
 

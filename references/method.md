@@ -51,7 +51,16 @@ The trace is then a few grey levels deep, so `lines` works differently from a pa
 | Orange | brackets, lead of -4 or more | 338 of 482 (70 %) | 66 of 97 (68 %) |
 | Red | brackets, lower lead | 325 of 620 (52 %) | 85 of 169 (50 %) |
 
-The new readings are of mostly the same pages, and in both columns the rows stood at their true height. With rows found by `lines` expect somewhat less. The lead alone can't replace the brackets: most words with a low lead are right too.
+The new readings are of mostly the same pages, and in both columns the rows stood at their true height. With rows found by `lines` expect less. In full readings of pages never used before, where the reader also found the rows (two pages with light behind, six without):
+
+| Colour | Light behind the page | Lit only from the front |
+|---|---|---|
+| Green | 133 of 133 (100 %) | 50 of 62 (81 %) |
+| Blue | 109 of 111 (98 %) | 35 of 57 (61 %) |
+| Orange | 4 of 7 (57 %) | 55 of 122 (45 %) |
+| Red | 10 of 20 (50 %) | 55 of 128 (43 %) |
+
+The order holds, the figures of the first table don't. 6 of the 12 wrong green words came from one English page. The lead alone can't replace the brackets: most words with a low lead are right too.
 
 ## Test results
 
