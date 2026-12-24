@@ -15,7 +15,7 @@ Normal text recognition fails on show-through because most letters are blurred o
 
 Messages are in Arabic by default. Set `SHOWTHROUGH_UI=en` (or add `--ui en` right after `showthrough.py`) for the English ones used in this guide.
 
-Run commands from the skill folder. Keep one work folder per document, outside the skill folder. All positions are pixels in `work/page.png`.
+Run commands from the skill folder. Keep one work folder per document, outside the skill folder, beside the photo for example, and give both by their full path: an update of the plugin replaces the skill folder. All positions are pixels in `work/page.png`.
 
 ## Workflow
 

@@ -10,7 +10,22 @@
 
 > جميع الصور في هذا الدليل من صفحة تدريب مختلقة، نصها المخفي معروف مسبقاً.
 
-## التثبيت
+## إضافة Claude Code
+
+أسهل طريقة لاستخدام الأداة. اكتب في [Claude Code](https://claude.com/claude-code):
+
+<div dir="ltr">
+
+```
+/plugin marketplace add dlshad/HiddenTextReader
+/plugin install hidden-text-reader@hidden-text-reader
+```
+
+</div>
+
+ثم أعطه الصورة واسأله: «ما المكتوب خلف هذه الصفحة؟». ينفّذ Claude الخطوات الموضحة أدناه بنفسه، ويضع بين معقوفين كل كلمة لم يتأكد منها. يجب أن يكون Python 3.9 أو أحدث مثبتاً على جهازك.
+
+## التثبيت من دون Claude
 
 تحتاج إلى Python 3.9 أو أحدث، ولا تحتاج إلى بطاقة رسومية.
 
@@ -195,6 +210,7 @@ python scripts/showthrough.py picture practice/work
 | <code dir="ltr">assets/fonts/</code> | خطوط برخصة SIL Open Font License |
 | `docs/method-ar.md` | شرح طريقة الحساب ونتائج الاختبار |
 | `SKILL.md` و<code dir="ltr">references/</code> | تعليمات بالإنجليزية لاستخدام الأداة مع Claude |
+| <code dir="ltr">.claude-plugin/</code> | ملفات إضافة Claude Code |
 
 لعرض رسائل الأداة بالإنجليزية أضف <code dir="ltr">--ui en</code> بعد `showthrough.py`.
 
