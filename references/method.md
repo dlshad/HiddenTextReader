@@ -40,6 +40,19 @@ The trace is then a few grey levels deep, so `lines` works differently from a pa
 
 `rank` compares hundreds of phrases with every line at once. For each phrase it takes the words that fit from its beginning on, anywhere on the side where reading starts, and asks how far their points stand above those of other phrases of the same width. The other phrases are the rest of your list and the sentences in `assets/control_sentences.txt`, so a long list also makes a better comparison. Among hundreds of wrong phrases the best one still leads by 3 to 5, so `rank` only suggests. `test` decides.
 
+## Colours
+
+`picture --reading` places every word of a finished reading with the rest of its row in the best place, after the words have settled the height of the row, up to 8 pixels either way. It then compares the word with the 20,000 most common words that are about as wide, in the same place. The lead is how many points it stands above the best of them. The colour comes from that lead and from the brackets. This is how often such words were right, on photos lit only from the front:
+
+| Colour | Word | Readings the limits were set on | New readings |
+|---|---|---|---|
+| Green | no brackets, lead of -2 or more | 490 of 504 (97 %) | 149 of 154 (97 %) |
+| Blue | no brackets, lower lead | 477 of 567 (84 %) | 160 of 187 (86 %) |
+| Orange | brackets, lead of -4 or more | 338 of 482 (70 %) | 66 of 97 (68 %) |
+| Red | brackets, lower lead | 325 of 620 (52 %) | 85 of 169 (50 %) |
+
+The new readings are of mostly the same pages, and in both columns the rows stood at their true height. With rows found by `lines` expect somewhat less. The lead alone can't replace the brackets: most words with a low lead are right too.
+
 ## Test results
 
 Self-test pages have 10 hidden lines each. Every phrase was allowed to pick any line.

@@ -42,6 +42,7 @@ Write down each hidden line you can read, top to bottom. A photo lit from behind
 - The eye decides for words it can see letter by letter. Such a word is read, without brackets, even if a later `test` is lukewarm about it.
 - Go back to hard words with a closer view before giving up on them, and check every number digit by digit. `--plain` shows the same place without colouring the front print, which helps where hidden letters touch or run under it.
 - Black specks with no letter shapes are paper grain. If that is all there is, nothing has been read. Trust the picture over `lines` and `read` here: they name lines and words on a blank sheet too, and on a thumb or a crease.
+- Look at the photo itself too. Where the hidden sheet sticks out beside the front page, its letters can be read directly, but `clean` cuts them off. They give the starts or ends of the rows.
 - Look at the foot of the page as well. A small footer often shows there. Check that it isn't the front page's own.
 - Titles, signature lines and other short or larger text can only be read here, because the tests below need whole lines in the body size.
 
@@ -132,11 +133,24 @@ Points are a relative score, not a percentage. Words printed in `[ ]` have littl
 
 "Possible, not proven" covers the whole phrase, so the whole phrase goes in brackets, however well one of its words fits your idea of the document.
 
-SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, or 10 on a page lit only from the front, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. On a page lit only from the front this matters most: in measurements, even inside a correct sentence, some other word fitted the ink as well as the right one half of the time. So write there without brackets only words that the rest of the phrase forces ("the first party" against "the second party" is not forced), and bracket every word you picked from several that made sense. The more versions you have tried, the larger the lead you should ask for. After hundreds, one SUPPORTED line that no other line agrees with is a guess, and it goes in brackets.
+SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, or 10 on a page lit only from the front, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. When such a change turns out better for a word that comes back on other rows, like the name of a party, try it on those rows too. Numbers, dates and weekdays nearly always end that way unless the eye can read them. On a page lit only from the front this matters most: in measurements, even inside a correct sentence, some other word fitted the ink as well as the right one half of the time. So write there without brackets only words that the rest of the phrase forces ("the first party" against "the second party" is not forced), and bracket every word you picked from several that made sense. The more versions you have tried, the larger the lead you should ask for. After hundreds, one SUPPORTED line that no other line agrees with is a guess, and it goes in brackets.
 
 ### 8. Show the evidence
 
 `python scripts/showthrough.py picture work` draws each trace with the matching wording underneath. Offer it to the user so they can judge for themselves.
+
+For the whole page, write the finished reading to a file, one row per hidden line with the brackets in place, and draw it with a coloured line under every word (about half a minute):
+
+```
+L4: the words you read [a guess] and more words
+L5: [unreadable] some words [unreadable]
+```
+
+```bash
+python scripts/showthrough.py picture work --reading reading.txt
+```
+
+Green is almost sure and blue likely; both stand without brackets. Orange and red are the bracketed guesses, red the weak ones, and grey was not read. The colours build on your brackets, so they are only as honest as those: never take brackets off to turn a word green. In the text itself the brackets stay, because colours are lost when it is copied.
 
 ## Reporting
 
@@ -156,6 +170,6 @@ Someone may quote the result as fact, so the text itself has to show what is sol
 - Lines almost fully covered by front print stay unreadable. Report them that way.
 - If the hidden page uses a different font from the front, pass likely fonts to `fontfit` and compare the scores of a phrase you are confident about, such as a standard heading.
 
-For another language, `clean`, `fontfit`, `lines`, `rank`, `test` and `picture` work as they are, given a font with the right letters. `read` and `words` need a word list: see `scripts/build_words.py`. Set `"language": "none"` in `case.json` for Persian, Kurdish or Urdu until you have one, because the bundled list is Arabic.
+For another language, `clean`, `fontfit`, `lines`, `rank`, `test` and `picture` work as they are, given a font with the right letters. `read`, `words` and `picture --reading` need a word list: see `scripts/build_words.py`. Set `"language": "none"` in `case.json` for Persian, Kurdish or Urdu until you have one, because the bundled list is Arabic.
 
 `python scripts/selftest.py` checks the installation in about three minutes. `scripts/make_example.py` makes a practice page with known hidden text. `references/method.md` explains the scoring, the settings and the test results. Read it before changing any numbers.

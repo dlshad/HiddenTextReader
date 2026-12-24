@@ -301,6 +301,15 @@ def half(a):
     return cv2.resize(a.astype(np.float32), None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
 
 
+def with_marks(text, w, s):
+    """Width and scores of a word once its brackets and full stop have their room."""
+    lead = 6 if text[0] in "(\u00ab" else 0
+    tail = 6 if text.rstrip(".,\u060c:")[-1:] in (")", "\u00bb") else 3 if text[-1] in ".\u060c," else 0
+    if tail:
+        s = np.concatenate([s[tail:], np.full(tail, -1e3, np.float32)])
+    return w + lead + tail, s
+
+
 class Page:
     def __init__(self, folder, fonts=True, mirror=None):
         self.dir = Path(folder)
@@ -416,11 +425,7 @@ class Page:
                 for i, (w, t) in enumerate(tm):
                     m = self.w - t.shape[1] + 1
                     s = self.points(cov[i, :m], vt[i, :m]) if m > 0 else np.zeros(0, np.float32)
-                    lead = 6 if text[0] in "(\u00ab" else 0
-                    tail = 6 if text.rstrip(".,\u060c:")[-1:] in (")", "\u00bb") else 3 if text[-1] in ".\u060c," else 0
-                    if tail:
-                        s = np.concatenate([s[tail:], np.full(tail, -1e3, np.float32)])
-                    out.append((w + lead + tail, s))
+                    out.append(with_marks(text, w, s))
                 self.cache[(text, name)] = out
         return self.cache[(text, line)]
 
@@ -1746,8 +1751,184 @@ def draw_reading(font, words, width, height, base, x0):
     return np.clip(layer, 0, 1)
 
 
+# ------------------------------------------------------------------ colours: how sure every word is
+class Row:
+    """One hidden line of a reading: its words, and "..." for any unread stretch.
+    Each word can be scored with the rest of the line in its best place."""
+    GAPS = np.arange(3, 13)
+
+    def __init__(self, page, parts, right=None, left=None, tol=2, even=.3):
+        self.size, self.parts, self.wobble = page.w + 40, parts, [(d, even * d * d) for d in range(-tol, tol + 1)]
+        def edge(lim):
+            a, b = sorted((page.col(lim[0]), page.col(lim[1]))) if lim else (0, self.size - 1)
+            e = np.full((len(self.GAPS), self.size), -1e9, np.float32)
+            e[:, max(a, 0):max(b, 0) + 1] = 0
+            return e
+        self.ends = edge(right), edge(left)
+
+    def cross(self, e, part, scores, way):
+        """Cross one part: way -1 from its start to its end, 1 back."""
+        if part == "...":
+            return np.maximum.accumulate(e[:, ::way], 1)[:, ::way]
+        out = np.full_like(e, -1e9)
+        for w, s in scores[part]:
+            n = min(len(s), self.size - w - PAD)
+            if n > 0:
+                near, far = slice(PAD, PAD + n), slice(w + PAD, w + PAD + n)
+                src, dst = (far, near) if way < 0 else (near, far)
+                np.maximum(out[:, dst], e[:, src] + s[:n], out=out[:, dst])
+        return out
+
+    def space(self, e, way):
+        """Cross one word space."""
+        out = np.full_like(e, -1e9)
+        for i, gap in enumerate(self.GAPS):
+            for d, cost in self.wobble:
+                k = gap + d
+                if way < 0:
+                    np.maximum(out[i, :-k], e[i, k:] - cost, out=out[i, :-k])
+                else:
+                    np.maximum(out[i, k:], e[i, :-k] - cost, out=out[i, k:])
+        return out
+
+    def solve(self, scores):
+        """Total of the line, and for every part the room it has: what the rest scores for each start and end."""
+        starts, ends = [self.ends[0]], [self.ends[1]]
+        for q in self.parts:
+            last = self.cross(starts[-1], q, scores, -1)
+            starts.append(self.space(last, -1))
+        for q in self.parts[::-1]:
+            first = self.cross(ends[-1], q, scores, 1)
+            ends.append(self.space(first, 1))
+        self.starts, self.stops = starts[:-1], ends[-2::-1]
+        self.reach = int((first + self.ends[0]).max(0).argmax()), int((last + self.ends[1]).max(0).argmax())
+        return float((last + self.ends[1]).max())
+
+    def place(self, i, w, table):
+        """Best total for each row of `table` (words of one width) standing in part i, and the column it ends at."""
+        n = min(table.shape[1], self.size - w - PAD)
+        total = table[:, :n].astype(np.float32) + (self.starts[i][:, w + PAD:w + PAD + n] + self.stops[i][:, PAD:PAD + n]).max(0)
+        return total.max(1), total.argmax(1) + PAD
+
+
+def parse_reading(text):
+    """Words of a row with True, guesses in [brackets] with False, "..." for what is unread."""
+    out = []
+    for q in re.findall(r"\[[^\]]*\]|[^\s\[]+", text):
+        guess, q = q[0] == "[", q.strip("[] ")
+        if guess and q in ("...", "\u2026", "?", "\u061f", "unreadable", "\u063a\u064a\u0631 \u0645\u0642\u0631\u0648\u0621"):
+            out.append(("...", False))
+        elif not out or not re.fullmatch(r"[.,\u060c:;\u061b]+", q):
+            out += [(w, not guess) for w in q.split()]
+    return out
+
+
+def rate_reading(page, path, vocab=20000):
+    """Place every word of a finished reading and compare it with ordinary words of its width in the same place."""
+    lang, rows = language_for(page.case), []
+    if not page.lines or page.drawer is None:
+        sys.exit(tr("Run fontfit and lines first", "نفّذ خطوتي fontfit وlines أولاً"))
+    if lang is None:
+        sys.exit(tr("This needs a word list. See build_words.py", "هذه الخطوة تحتاج إلى قائمة كلمات. راجع build_words.py"))
+    for it in parse_phrases(path, page.lines):
+        parts = parse_reading(it["text"])
+        bad = [w for w, _ in parts if w != "..." and not page.drawer.able(core(w))]
+        if bad or it["line"] == "?":
+            print(tr(f"{it['line']}: left out. " + (f"The fonts lack characters of: {' '.join(bad)}" if bad else "Give the line by name"),
+                     f"السطر {it['line']}: لم يُحسب. " + (f"تنقص الخطوط حروف في: {' '.join(bad)}" if bad else "حدّد اسم السطر")))
+        elif any(w != "..." for w, _ in parts):
+            rows.append(dict(it, parts=[w for w, _ in parts], sure=[s for _, s in parts]))
+    if not rows:
+        sys.exit(tr("No words to rate", "لا توجد كلمات لتقييمها"))
+    names, mine = list(dict.fromkeys(r["line"] for r in rows)), sorted({w for r in rows for w in r["parts"] if w != "..."})
+    line = lambda r: Row(page, r["parts"], r.get("right"), r.get("left"))
+    def scores(words, table, width):
+        at = {w: i for i, w in enumerate(words)}
+        return {w: [with_marks(w, int(width[i]), table[i].astype(np.float32)) for i in range(at[core(w)] * 3, at[core(w)] * 3 + 3)] for w in mine}
+
+    # the words settle the exact height of their row: a few pixels off is enough to lose a line
+    base, steps, known = dict(page.lines), range(-8, 9, 2), sorted({core(w) for w in mine})
+    page.lines = {f"{k}@{d}": base[k] + d for k in names for d in steps}
+    table, width = score_vocabulary(page, list(page.lines), known)
+    page.lines = base
+    for k in names:
+        total = {d: sum(line(r).solve(scores(known, table[f"{k}@{d}"], width)) for r in rows if r["line"] == k and len(r["parts"]) > 1) for d in steps}
+        best = max(total, key=total.get)
+        page.lines[k] += best if total[best] > total[0] + 5 else 0
+
+    ordinary = [w for w in lang.words[1:vocab] if page.drawer.fonts[0].covers(w)]
+    words = list(dict.fromkeys(ordinary + known))
+    table, width = score_vocabulary(page, names, words)
+    at, wide, out = {w: i for i, w in enumerate(words)}, width.reshape(-1, 3), []
+    for r in rows:
+        t, row = table[r["line"]], line(r)
+        got = scores(words, t, width)
+        if row.solve(got) < -1e8:
+            print(tr(f"{r['line']}: the words don't fit in the space given", f"السطر {r['line']}: لا تتسع المساحة لهذه الكلمات"))
+            continue
+        rated = []
+        for i, (word, sure) in enumerate(zip(r["parts"], r["sure"])):
+            if word == "...":
+                continue
+            best, end, w = max((float(p[0]), int(e[0]), w) for w, s in got[word] for p, e in [row.place(i, w, s[None])])
+            k = at[core(word)]
+            like = np.flatnonzero(np.abs(wide[:len(ordinary), 0] - wide[k, 0]) <= max(1, .06 * wide[k, 0]))
+            like, rival = like[like != k], -1e9
+            for j in range(3):
+                for v in np.unique(wide[like, j]):
+                    rival = max(rival, float(row.place(i, int(v), t[like[wide[like, j] == v] * 3 + j])[0].max()))
+            rated.append(dict(word=word, x=[page.px(end + w), page.px(end)], sure=sure, lead=round(best - rival, 1)))
+        out.append(dict(line=r["line"], height=page.lines[r["line"]], x=[page.px(c) for c in row.reach], words=rated))
+    return out
+
+
+# how sure a word is: the colour of the line under it, blue-green-red order
+SURE = dict(green=(70, 150, 30), blue=(200, 110, 20), orange=(0, 140, 245), red=(40, 40, 215), grey=(190, 190, 190))
+
+
+def sureness(word):
+    """Green and blue stand in the text as they are, orange and red in brackets. The lead splits each pair."""
+    limit, names = (-2, ("green", "blue")) if word["sure"] else (-4, ("orange", "red"))
+    return names[word["lead"] < limit]
+
+
+def draw_colours(page, rows):
+    """Every line of a reading under its trace, with a coloured line under each word."""
+    view = enhanced(page)[:, ::-1 if page.on_back else 1]
+    size, place = view.shape[1], lambda x: 2 * page.w - x if page.on_back else x
+    texts = [(tr("Trace on top, the reading below. The line under a word says how sure it is:",
+                 "الأثر في الأعلى والقراءة تحته، والخط تحت الكلمة يبيّن مدى الثقة بها"), (30, 30, 30)),
+             (tr("green: almost sure", "أخضر، شبه مؤكدة"), SURE["green"]), (tr("blue: likely", "أزرق، مرجّحة"), SURE["blue"]),
+             (tr("orange: a guess, more often right than wrong", "برتقالي، تخمين يصيب أكثر مما يخطئ"), SURE["orange"]),
+             (tr("red: a weak guess, wrong about half of the time", "أحمر، تخمين ضعيف يخطئ في نصف الحالات تقريباً"), SURE["red"]),
+             (tr("grey: not read", "رمادي، غير مقروء"), (120, 120, 120))]
+    head = np.full((14 + 40 * len(texts), size, 3), 255, np.uint8)
+    for i, (text, colour) in enumerate(texts):
+        caption(head, text, 36 + 40 * i, 28 if i else 32, colour)
+    strips, (left, right) = [head], page.case.get("margins", [60, page.w * 2 - 60])
+    for r in sorted(rows, key=lambda r: r["height"]):
+        y, top, low = int(r["height"]), np.full((80, size, 3), 255, np.uint8), np.full((76, size, 3), 255, np.float32)
+        s, e = max(0, y - 52), min(len(view), y + 28)
+        top[s - y + 52:e - y + 52] = view[s:e]
+        a, b = sorted(place(min(max(x, left), right)) for x in r["x"])
+        low[64:70, a:b] = SURE["grey"]
+        spans = [sorted(map(place, w["x"])) for w in r["words"]]
+        for a, b in spans:
+            low[60:74, max(a - 20, 0):b + 20] = 255
+        for w, (a, b) in zip(r["words"], spans):
+            low[62:71, max(a, 0):b] = SURE[sureness(w)]
+        ink = draw_reading(page.drawer.fonts[0], [(core(w["word"]), *map(place, w["x"]), 0) for w in r["words"]], size, 76, 42, 0)[..., None]
+        strips += [top, (low * (1 - ink) + 30 * ink).astype(np.uint8), np.full((10, size, 3), 235, np.uint8)]
+    return np.vstack(strips)
+
+
 def cmd_picture(a):
     page = Page(a.work)
+    if a.reading:
+        dst = page.dir / (a.save or "reading.png")
+        write_image(dst, draw_colours(page, rate_reading(page, a.reading)))
+        print(tr(f"Saved {dst}", f"حُفظت الصورة في: {dst}"))
+        return
     res = json.loads((page.dir / a.results).read_text("utf-8-sig"))
     if any(r.get("setup") != page.setup() for r in res):
         sys.exit(tr(f"{a.results} is older than the current lines or fonts. Run test again first", f"نتائج الملف {a.results} أقدم من الأسطر أو الخطوط الحالية. أعد تنفيذ خطوة test أولاً"))
@@ -1780,7 +1961,7 @@ def cmd_picture(a):
     head = np.full((54, x1 - x0, 3), 255, np.uint8)
     caption(head, tr("Trace on top, matching wording below. Green: supported word. Orange: little visible support.",
                      "الأثر في الأعلى والكلمات المطابقة تحته، الأخضر كلمة مدعومة، والبرتقالي كلمة ضعيفة الأثر"), 36, 32, (30, 30, 30))
-    dst = page.dir / a.save
+    dst = page.dir / (a.save or "comparison.png")
     write_image(dst, np.vstack([head] + strips))
     print(tr(f"Saved {dst}", f"حُفظت الصورة في: {dst}"))
 
@@ -1882,7 +2063,9 @@ def main(argv=None):
     q = sub.add_parser("picture", help=tr("draw the trace with the matching wording underneath", "صورة تقارن الأثر بالكلمات المطابقة"))
     q.add_argument("work")
     q.add_argument("--results", default="results.json")
-    q.add_argument("--save", default="comparison.png")
+    q.add_argument("--reading", help=tr("a finished reading, rows like 'L4: word [guess] [...]': draws how sure every word is",
+                                        "قراءة مكتملة بأسطر مثل L4: كلمة [تخمين] [...]، تُرسم مع مدى الثقة بكل كلمة"))
+    q.add_argument("--save")
     q.add_argument("--gain", type=float, help=tr("contrast; follows the strength of the trace if left out", "شدة التباين، وتتبع قوة الأثر إن لم تُحدَّد"))
     q.add_argument("--supported-only", action="store_true")
     q.set_defaults(run=cmd_picture)
