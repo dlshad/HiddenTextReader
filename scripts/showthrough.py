@@ -368,13 +368,24 @@ class Page:
     def px(self, col):
         return int(round(self.w * 2 - col * 2 if self.flipped else col * 2))
 
-    def window(self, base):
+    def strip(self, base):
+        """The trace and the visible area around one line."""
         y0 = int(round(base / 2)) - UP
         a, b = np.zeros((ROWS, self.w), np.float32), np.zeros((ROWS, self.w), np.float32)
         s, e = max(y0, 0), min(y0 + ROWS, self.h)
         if e > s:
             a[s - y0:e - y0], b[s - y0:e - y0] = self.g[s:e], self.vis[s:e]
-        return sfft.rfft(a, self.n), sfft.rfft(b, self.n)
+        return a, b
+
+    def window(self, base):
+        return tuple(sfft.rfft(x, self.n) for x in self.strip(base))
+
+    def points_at(self, templates, strip, cols):
+        """Points of templates of one size at a few columns: far quicker than the whole line."""
+        n = templates[0].shape[1]
+        t = np.stack(templates).reshape(len(templates), -1)
+        g, v = (np.stack([x[:, c:c + n].ravel() for c in cols], 1) for x in strip)
+        return self.points(t @ g, t * t @ v)
 
     def correlate(self, templates, windows):
         """Match value and visible energy of each template at every column, for each window."""
@@ -1526,34 +1537,22 @@ def cmd_words(a):
                  tr("Reading runs from left to right on this page: --right must be its start and --left its end",
                     "اتجاه القراءة في هذه الصفحة من اليسار إلى اليمين: اجعل --right موضع البداية و--left موضع النهاية"))
     before = [0, 0] + (lang.ids(a.before) if a.before else [])
-    res = []
-    win = [page.window(page.lines[a.line])]
+    strip = page.strip(page.lines[a.line])
     font = page.drawer.fonts[0]
     ids = [i for i in range(1, min(a.vocab, len(lang.words))) if font.covers(lang.words[i])]
     near = [i for i in ids if abs(font.width(lang.words[i]) * .5 - want) <= .1 * want + a.slack]
     near = [i for i in near if abs(page.drawer.width(lang.words[i]) - want) <= .06 * want + a.slack]
-    batch, meta = [], []
-    def flush():
-        if not batch:
-            return
-        cov, vt = page.correlate(batch, win)[0]
-        for j, (i, w, pen) in enumerate(meta):
-            for right in range(r - a.slack, r + a.slack + 1):
-                x = right - w - PAD
-                if 0 <= x < page.w - batch[j].shape[1] + 1 and abs(right - w - l) <= a.slack + 1:
-                    res.append((float(page.points(cov[j, x], vt[j, x])) - pen, i))
-        batch.clear()
-        meta.clear()
+    groups = {}
     for i in near:
         for (w, t), (_, pen) in zip(page.drawer.templates(lang.words[i]), STRETCH):
-            batch.append(t)
-            meta.append((i, w, pen))
-        if len(batch) >= 192:
-            flush()
-    flush()
+            groups.setdefault((w, t.shape[1]), []).append((i, t, pen))
     best = {}
-    for s, i in res:
-        best[i] = max(best.get(i, -1e9), s)
+    for (w, cols), group in groups.items():
+        xs = [right - w - PAD for right in range(r - a.slack, r + a.slack + 1) if abs(right - w - l) <= a.slack + 1]
+        xs = [x for x in xs if 0 <= x <= page.w - cols]
+        if xs:
+            for (i, _, pen), s in zip(group, page.points_at([t for _, t, _ in group], strip, xs).max(1)):
+                best[i] = max(best.get(i, -1e9), float(s) - pen)
     ids = np.array(list(best))
     if not len(ids):
         sys.exit(tr("No word in the list has that width", "لا توجد في القائمة كلمة بهذا العرض"))
@@ -1863,7 +1862,7 @@ def main(argv=None):
     q.add_argument("--after", help=tr("the words just after the gap", "الكلمات التي تلي الفراغ"))
     q.add_argument("--weight", type=float, default=1., help=tr("how much language counts against fit (0 = fit only)", "وزن اللغة مقابل التطابق (0 للتطابق فقط)"))
     q.add_argument("--slack", type=int, default=3, help=tr("how far each edge may move, in half pixels", "هامش السماح عند الأطراف"))
-    q.add_argument("--vocab", type=int, default=90000, help=tr("how many of the most common words to try", "عدد الكلمات الشائعة المستخدمة"))
+    q.add_argument("--vocab", type=int, default=30000, help=tr("how many of the most common words to try", "عدد الكلمات الشائعة المستخدمة"))
     q.add_argument("--top", type=int, default=25)
     q.set_defaults(run=cmd_words)
 
