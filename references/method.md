@@ -23,6 +23,15 @@ A long phrase placed freely always finds some position that fits a little. So `t
 
 SUPPORTED needs at least 40 points, a lead of 40 over the best rival, and 1.8 times its score. These limits were set by hand during development, then checked on the practice pages below.
 
+## Finding the lines on a page lit from the front
+
+The trace is then a few grey levels deep, so `lines` works differently from a page held against light:
+
+- The hidden sheet gets one plain turn, up to 8.5 degrees, instead of following bends.
+- Leftover specks of front print count as strong noise at most.
+- Rows are found by how dark they are as well as by their letters.
+- Text on the back must fit 1.1 times better than text on a separate sheet. On our photos separate sheets reached 1.08.
+
 ## Ranking many phrases
 
 `rank` compares hundreds of phrases with every line at once. For each phrase it takes the words that fit from the margin on, and asks how far their points stand above those of other phrases of the same width. The other phrases are the rest of your list and the sentences in `assets/control_sentences.txt`, so a long list also makes a better comparison. Among hundreds of wrong phrases the best one still leads by 3 to 5, so `rank` only suggests. `test` decides.
@@ -52,6 +61,7 @@ The table was last run on Windows 11 with Python 3.14, the earlier tests on Linu
 |---|---|---|
 | `case.json` | `lines` | Baselines of the hidden lines. Edit freely. A few pixels matter. |
 | `case.json` | `mirrored` | true when the text is on the back of the same sheet |
+| `case.json` | `hidden_tilt` | Angle of the hidden sheet in degrees, already taken out of `page_level.png` |
 | `case.json` | `ink_level` | Default 0.42. Lower it to mask more of the front print. Raise it to about 0.6 if a strong hidden trace is being masked as front print. |
 | `case.json` | `language` | Word list file, or `none` |
 | `lines` | `--keep-shape` | Don't level hidden lines that slope or bow against the front ones |

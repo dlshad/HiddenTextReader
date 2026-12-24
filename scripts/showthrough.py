@@ -340,6 +340,9 @@ class Page:
         g, vis = half(t), (half(ink) < .01).astype(np.float32)
         g = (g - masked_blur(g, vis, .49 * LETTER)) * vis
         g = cv2.GaussianBlur(g, (0, 0), .8) * vis
+        if not self.lit:        # specks of front ink are far darker than a faint trace: they count as strong noise at most
+            most = 3 * 1.4826 * float(np.median(np.abs(g[vis > 0]))) if vis.any() else 0
+            g = np.clip(g, -most, most)
         self.ink, self.view = ink, (img - bg) @ CHANNELS
         # Matching always walks right to left. Left-to-right scripts are handled by mirroring
         # both page and wording; text printed on the back of the sheet by mirroring the page.
@@ -1046,6 +1049,20 @@ def energy(page, words):
     return total / len(words)          # index y0 means a baseline at row y0 + UP
 
 
+def darkness(page, words):
+    """How well the plain darkness of the rows fits drawn text at each possible baseline (same rows as `energy`)."""
+    font = page.drawer.fonts[0]
+    drawn = [cv2.GaussianBlur(font.draw(w), (0, 0), BLUR)[6:6 + ROWS].mean(1) for w in words if font.covers(w)]
+    if not drawn:
+        return np.zeros(page.h - ROWS + 1)
+    p = np.mean(drawn, 0)
+    total, seen = (np.lib.stride_tricks.sliding_window_view(x.sum(1), ROWS) for x in (page.g, page.vis))
+    n = np.maximum(seen.sum(1, keepdims=True), 1)
+    q = p - (seen * p).sum(1, keepdims=True) / n
+    fit = ((total - seen * total.sum(1, keepdims=True) / n) * q).sum(1) / np.sqrt(np.maximum((seen * q * q).sum(1), 1e-6))
+    return np.where(n[:, 0] > .15 * ROWS * page.w, fit, 0)
+
+
 def peaks(e, min_gap):
     base = cv2.GaussianBlur(e.reshape(-1, 1).astype(np.float32), (1, 0), sigmaX=1, sigmaY=60)[:, 0]
     d = e - base
@@ -1107,6 +1124,37 @@ def line_shape(g, vis):
     return [round(float(c), 4) for c in q], best / max(sharp([0.] * 5), 1e-9), best / max(wrong, 1e-9)
 
 
+def slant(page):
+    """One plain slope for the whole hidden sheet: the one with the sharpest rows, and how far it stands out."""
+    vis = page.vis
+    # ink left over from the front is far darker than the trace: let it count no more than strong noise
+    g = np.clip(page.g, 0, 3 * 1.4826 * np.median(np.abs(page.g[vis > 0])))
+    k = 700 / g.shape[1]
+    small = lambda a: cv2.resize(a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    v = small(vis)
+    g = small(g * vis) / np.maximum(v, 1e-3)
+    g = (g - np.average(g, weights=v)) * v
+    h, w = v.shape
+    blur = lambda r, s: cv2.GaussianBlur(r[:, None], (1, 0), sigmaX=1, sigmaY=s)[:, 0]
+
+    def sharp(a):
+        m = np.float32([[1, 0, 0], [-a, 1, a * w / 2]])
+        total, seen = (cv2.warpAffine(x, m, (w, h)).sum(1) for x in (g, v))
+        row = lambda s: blur(total, s) / np.maximum(blur(seen, s), .1 * w)
+        return float(((row(1.2) - row(10)) ** 2 * seen).sum())
+    tries = np.arange(-.15, .1501, .0025)
+    got = [sharp(a) for a in tries]
+    a = max(tries[int(np.argmax(got))] + np.arange(-.0025, .0026, .0005), key=sharp)
+    return float(-a if page.flipped else a), max(got) / max(float(np.median(got)), 1e-9)
+
+
+def turn(img, slope):
+    """Turn the page about its middle so that lines with this slope lie level."""
+    h, w = img.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), math.degrees(math.atan(slope)), 1)
+    return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
 def bend(q, u, d):
     """Vertical shift of a hidden line, in half page widths, at u across and d down the page (-1 to 1)."""
     return (q[0] + q[2] * d) * u + (q[1] + q[3] * d) * u * u + q[4] * u ** 3
@@ -1141,7 +1189,7 @@ def cmd_lines(a):
     if not case.get("fonts"):
         sys.exit(tr("Run fontfit first", "نفّذ خطوة fontfit أولاً"))
     lang = language_for(case)
-    case.update(page="page.png", hidden_shape=None)
+    case.update(page="page.png", hidden_shape=None, hidden_tilt=0.)
     save_case(a.work, case)
     page = Page(a.work, fonts=False)
     q, gain, rows = hidden_shape(page)
@@ -1149,6 +1197,15 @@ def cmd_lines(a):
     if grain:
         print(tr("Warning: the trace shows no evenly spaced rows. Most likely there is no hidden text here, or it is too faint to read. The lines marked in lines.png are probably paper grain",
                  "تنبيه: لا تظهر في الأثر صفوف منتظمة. الأرجح أنه لا يوجد نص مخفي، أو أنه أخفت من أن يُقرأ. الأسطر المعلّمة في lines.png قد تكون من حبيبات الورق"))
+    if not page.lit and not a.keep_shape:       # too faint to follow bends: a sheet behind lies at one plain angle
+        gain = 1.
+        slope, clear = slant(page)
+        if clear > 3.5 and abs(slope) > .002:
+            case.update(page="page_level.png", hidden_tilt=round(math.degrees(math.atan(slope)), 2))
+            write_image(page.dir / case["page"], np.clip(turn(page.img, slope), 0, 255).astype(np.uint8))
+            save_case(a.work, case)
+            print(tr(f"The hidden lines slope {-case['hidden_tilt']:+.1f} degrees against the front ones. Positions now refer to {page.dir / case['page']}",
+                     f"الأسطر المخفية مائلة {abs(case['hidden_tilt']):.1f} درجة عن أسطر الوجه الأمامي. تُقاس المواضع الآن على الصورة: {page.dir / case['page']}"))
     gain = 1. if a.keep_shape else gain
     if gain > 1.15:                 # the hidden sheet lies at its own angle, or bows: level its lines instead
         case.update(page="page_level.png", hidden_shape=q)
@@ -1166,14 +1223,15 @@ def cmd_lines(a):
         e = energy(page, words)
         got, d = peaks(e, min_gap=int(.62 * LETTER))
         both[back] = (got, d, float(np.mean(sorted((d[i] for i in got), reverse=True)[:8])))
-    way = both[True][2] > both[False][2] if a.side == "auto" else a.side == "back"
+    # without light behind the page its own back hardly shows, so that needs a clear lead
+    way = both[True][2] > both[False][2] * (1 if page.lit else 1.1) if a.side == "auto" else a.side == "back"
     print(tr(f"Match strength: same way round {both[False][2]:.2f}, mirrored {both[True][2]:.2f}", f"قوة التطابق: في الاتجاه نفسه {both[False][2]:.2f}، ومعكوساً {both[True][2]:.2f}"))
     if both[way][2] < a.floor:
         print(tr("Warning: that is weak. There may be no hidden text, or it is too faint for this photo", "تنبيه: التطابق ضعيف. قد لا يوجد نص مخفي، أو أن أثره أخفت من أن يُقرأ في هذه الصورة"))
     ratio = both[way][2] / max(both[not way][2], 1e-6)
     where = (tr("on the BACK of this sheet (mirrored)", "على ظهر الورقة نفسها") if way else
              tr("on a SEPARATE sheet, the same way round", "على ورقة أخرى منفصلة"))
-    if ratio < 1 / 1.08:                # only with --side
+    if ratio < 1 / 1.08 and a.side != "auto":
         print(tr(f"The trace fits the other way round better. Going with your choice: {where}", f"الأثر أقرب إلى الاتجاه الآخر. الافتراض حسب اختيارك: {where}"))
     elif ratio > 1.08:
         sure = tr("clearly", "بوضوح") if ratio > 1.25 else tr("probably", "على الأرجح")
@@ -1181,6 +1239,11 @@ def cmd_lines(a):
     else:
         print(tr(f"Too close to call which way round it is. Going with: {where}", f"لا يمكن حسم موضع النص. الافتراض الحالي: {where}"))
     got, d, top = both[way]
+    if not page.lit:            # a faint trace shows its rows better by their darkness than by the letters
+        page = Page(a.work, mirror=way)
+        words = common_words(page, lang)
+        got, d = peaks(sum(x / max(float(np.std(peaks(x, page.h)[1])), 1e-9) for x in (energy(page, words), darkness(page, words))), min_gap=int(.62 * LETTER))
+        top = float(np.mean(sorted((d[i] for i in got), reverse=True)[:8]))
     keep = sorted(i for i in got if d[i] > a.threshold * top)
     guessed = fill_gaps(keep)
     keep = sorted(keep + guessed)

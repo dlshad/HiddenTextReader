@@ -80,7 +80,7 @@ View `work/lines.png`. Real lines are evenly spaced. Remove labels that break th
 
 - If it warns that the trace shows no evenly spaced rows and `look` shows only grain, stop. Report that nothing can be read.
 - If it names another side than the one you could read in `look`, your eye is right: run it again with `--side separate` or `--side back`.
-- If it can't tell which way round the text is, try your phrases with `--side separate` and with `--side back`.
+- If it can't tell which way round the text is, it takes a separate sheet, which is far more common without light behind the page. Try your phrases with `--side separate` and with `--side back`.
 
 ### 6. Get candidate wording
 
@@ -102,6 +102,8 @@ L4: a phrase on a known line
 L4 right=1220-1244: a phrase that must start at the margin
 ?: a phrase that may be anywhere
 ```
+
+Name the line as soon as you know it. A `?` phrase has to beat every rival on every line of the page, so true wording often stops at "possible" there and passes on its own line.
 
 ```bash
 python scripts/showthrough.py test work phrases.txt
