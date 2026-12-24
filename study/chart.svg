@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 470" width="1020" height="470" font-family="system-ui,-apple-system,Segoe UI,Arial,sans-serif" role="img" aria-label="Six small bar charts comparing the four versions; the numbers are in the tables of README.md">
+<rect width="1020" height="470" fill="#fcfcfb"/>
+<text x="30" y="34" font-size="16" fill="#0b0b0b" font-weight="600" text-anchor="start">The tool alone, 38 photos</text>
+<text x="30" y="62" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">Photos on which it fails</text>
+<text x="110" y="92" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M118 78h39.4q4 0 4 4v12q0 4 -4 4h-39.4z" fill="#8a8984"/>
+<text x="167.4" y="92" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">11 of 38</text>
+<text x="110" y="124" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<text x="124.0" y="124" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">0 of 38</text>
+<text x="110" y="156" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<text x="124.0" y="156" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">0 of 38</text>
+<text x="110" y="188" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<text x="124.0" y="188" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">0 of 38</text>
+<path d="M118 74v124" stroke="#c3c2b7"/>
+<text x="355" y="62" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">True sentences confirmed, light behind</text>
+<text x="435" y="92" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M443 78h0.5q4 0 4 4v12q0 4 -4 4h-0.5z" fill="#8a8984"/>
+<text x="453.5" y="92" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">3 %</text>
+<text x="435" y="124" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<path d="M443 110h54.5q4 0 4 4v12q0 4 -4 4h-54.5z" fill="#9ec5f4"/>
+<text x="507.5" y="124" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">39 %</text>
+<text x="435" y="156" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<path d="M443 142h54.5q4 0 4 4v12q0 4 -4 4h-54.5z" fill="#9ec5f4"/>
+<text x="507.5" y="156" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">39 %</text>
+<text x="435" y="188" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<path d="M443 174h54.5q4 0 4 4v12q0 4 -4 4h-54.5z" fill="#2a78d6"/>
+<text x="507.5" y="188" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">39 %</text>
+<path d="M443 74v124" stroke="#c3c2b7"/>
+<text x="680" y="62" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">True sentences confirmed, on the desk</text>
+<text x="760" y="92" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M768 78h0q4 0 4 4v12q0 4 -4 4h-0z" fill="#8a8984"/>
+<text x="777.0" y="92" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">2 %</text>
+<text x="760" y="124" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<path d="M768 110h3.5q4 0 4 4v12q0 4 -4 4h-3.5z" fill="#9ec5f4"/>
+<text x="781.5" y="124" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">5 %</text>
+<text x="760" y="156" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<path d="M768 142h41.0q4 0 4 4v12q0 4 -4 4h-41.0z" fill="#9ec5f4"/>
+<text x="819.0" y="156" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">30 %</text>
+<text x="760" y="188" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<path d="M768 174h41.0q4 0 4 4v12q0 4 -4 4h-41.0z" fill="#2a78d6"/>
+<text x="819.0" y="188" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">30 %</text>
+<path d="M768 74v124" stroke="#c3c2b7"/>
+<text x="30" y="258" font-size="16" fill="#0b0b0b" font-weight="600" text-anchor="start">Claude with the tool, 12 new photos</text>
+<text x="30" y="286" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">Words read right, light behind</text>
+<text x="110" y="316" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M118 302h114.5q4 0 4 4v12q0 4 -4 4h-114.5z" fill="#8a8984"/>
+<text x="242.5" y="316" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">79 %</text>
+<text x="110" y="348" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<path d="M118 334h120.5q4 0 4 4v12q0 4 -4 4h-120.5z" fill="#9ec5f4"/>
+<text x="248.5" y="348" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">83 %</text>
+<text x="110" y="380" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<path d="M118 366h123.5q4 0 4 4v12q0 4 -4 4h-123.5z" fill="#9ec5f4"/>
+<text x="251.5" y="380" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">85 %</text>
+<text x="110" y="412" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<path d="M118 398h126.5q4 0 4 4v12q0 4 -4 4h-126.5z" fill="#2a78d6"/>
+<text x="254.5" y="412" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">87 %</text>
+<path d="M118 298v124" stroke="#c3c2b7"/>
+<text x="355" y="286" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">Words read right, on the desk</text>
+<text x="435" y="316" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M443 302h9.5q4 0 4 4v12q0 4 -4 4h-9.5z" fill="#8a8984"/>
+<text x="462.5" y="316" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">9 %</text>
+<text x="435" y="348" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<path d="M443 334h8.0q4 0 4 4v12q0 4 -4 4h-8.0z" fill="#9ec5f4"/>
+<text x="461.0" y="348" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">8 %</text>
+<text x="435" y="380" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<path d="M443 366h9.5q4 0 4 4v12q0 4 -4 4h-9.5z" fill="#9ec5f4"/>
+<text x="462.5" y="380" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">9 %</text>
+<text x="435" y="412" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<path d="M443 398h6.5q4 0 4 4v12q0 4 -4 4h-6.5z" fill="#2a78d6"/>
+<text x="459.5" y="412" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">7 %</text>
+<path d="M443 298v124" stroke="#c3c2b7"/>
+<text x="680" y="286" font-size="13" fill="#0b0b0b" font-weight="500" text-anchor="start">Invented words (fewer is better)</text>
+<text x="760" y="316" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Original</text>
+<path d="M768 302h47.0q4 0 4 4v12q0 4 -4 4h-47.0z" fill="#8a8984"/>
+<text x="825.0" y="316" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">17</text>
+<text x="760" y="348" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round one</text>
+<path d="M768 334h17.0q4 0 4 4v12q0 4 -4 4h-17.0z" fill="#9ec5f4"/>
+<text x="795.0" y="348" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">7</text>
+<text x="760" y="380" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Round two</text>
+<path d="M768 366h92.0q4 0 4 4v12q0 4 -4 4h-92.0z" fill="#9ec5f4"/>
+<text x="870.0" y="380" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">32</text>
+<text x="760" y="412" font-size="12" fill="#52514e" font-weight="400" text-anchor="end">Last version</text>
+<path d="M768 398h104.0q4 0 4 4v12q0 4 -4 4h-104.0z" fill="#2a78d6"/>
+<text x="882.0" y="412" font-size="12" fill="#0b0b0b" font-weight="600" text-anchor="start">36</text>
+<path d="M768 298v124" stroke="#c3c2b7"/>
+</svg>

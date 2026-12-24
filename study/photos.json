@@ -1,0 +1,14 @@
+{
+ "021121": {"front": 8, "rear": 7, "light": false, "sha256": "78a1ad68b00202e14b4a81df2eda7f3d67ba3011c14e41b4cc0d5d29f36d5d9e"},
+ "021135": {"front": 2, "rear": 1, "light": true, "sha256": "4754245210557c5ba1f4c26fa0279b2e487244d57087e56b54ea3426c8c57e16"},
+ "021312": {"front": 14, "rear": 13, "light": false, "sha256": "846014824d8946b34e0cde5fc663239d4ddbdea1db129d223c6f460447a5447b"},
+ "021314": {"front": 16, "rear": 15, "light": false, "sha256": "2fe2d761635b42cc7b24aff4b33c4a97fd1523f20afff17f5199740d33e5e281"},
+ "021317": {"front": 18, "rear": 17, "light": false, "sha256": "201548813b8226ecb51fea14b6a1acf78987143e3b3acacb8aa210a4995f20f1"},
+ "021337": {"front": 16, "rear": 15, "light": true, "sha256": "ed64bebd445495b05de2774db1210703570d75437aead4bd2aeb2a2d889f44bd"},
+ "021628": {"front": 1, "rear": 11, "light": false, "sha256": "35e4fdda06622cbb2c9f4bec885cc726acd91979f128605bd383465f41ea2a8e"},
+ "021630": {"front": 18, "rear": 19, "light": false, "sha256": "88ac7540ac30ddaa130912f41f2fc9bf5a750d7559bf25f2e174f19ea1384662"},
+ "021632": {"front": 12, "rear": 20, "light": false, "sha256": "63035073e89ea5b9db7e42da3f447deb743cd3a1ee8691d0be80538ddfc7431d"},
+ "021647": {"front": 12, "rear": 20, "light": true, "sha256": "099af3fa8c203a66e462700ae58441b9eec3e3b0fea454a9aa336e90c5b68657"},
+ "021754": {"front": 2, "rear": null, "light": false, "sha256": "9a71157c0d54fc857b99ea0f603bd3b949ba56a1e606a0e8d2881472b5693fd9"},
+ "021917": {"front": 20, "rear": 12, "light": false, "sha256": "fefe6bc6d6c39711eaefde81172fb967408028c757535a7e248b08c5863d0b0f"}
+}
