@@ -9,7 +9,7 @@ Normal text recognition fails on show-through because most letters are blurred o
 
 ## Before starting
 
-**Look for a sharper copy.** Resolution matters more than any processing. If the picture came from social media, find the original post and use the largest version. Avoid copies with arrows or circles drawn on them. Ask the user for the original photo if they might have it.
+**Look for a sharper copy.** Resolution matters more than any processing. If the picture came from social media, find the original post and use the largest version. Avoid copies with arrows or circles drawn on them. Ask the user for the original photo if they might have it. If they still have the page, ask for a photo with a lamp or a window right behind it: in our tests that let nearly the whole page be read, against a small part of it without.
 
 **Install once per session:** `pip install -r requirements.txt` (add `--break-system-packages` if the system asks for it).
 
@@ -84,16 +84,27 @@ View `work/lines.png`. Real lines are evenly spaced. Remove labels that break th
 
 ### 6. Get candidate wording
 
-Use several sources. They fail in different ways. On a page lit only from the front, finding the wording is the hard part: the right words nearly always win in `test` once you try them, unless the line runs under front print.
+Use several sources. They fail in different ways. Start the first two together, in the background, before writing anything:
+
+```bash
+python scripts/showthrough.py rank work assets/phrases_ar.txt --top 3
+python scripts/showthrough.py read work --line all
+```
+
+The first tries 1,100 bundled sentences from Arabic contracts, letters, notices and news, and often shows what kind of document it is. If every second line gives low points and no sense, those lines are the gaps between rows: take them out of `case.json`.
+
+On a page lit only from the front, finding the wording is the hard part: the right words nearly always win in `test` once you try them, unless the line runs under front print.
 
 - **Your knowledge of the document type, in bulk.** Write 200 to 300 whole sentences that documents of a few likely kinds would contain, one per line without line names, and run `python scripts/showthrough.py rank work mine.txt`. In well under a minute it lists, for every line, the phrases that fit best for their width. Most lists show nonsense: look for the same subject coming up on several lines, and for leads above 3 with four or more words. Then write 50 to 100 new sentences on that subject, in different wordings for each line, and rank again. Keep going until nothing new turns up. This is the most productive source on photos lit from the front. If two rounds bring no subject that repeats and `test` supports none of it, the trace is too weak: stop and report that nothing can be read.
-- **Automatic reading**, one to two minutes for a whole page: `python scripts/showthrough.py read work --line all`. Start it first, in the background, while you write phrases. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and for the same subject turning up on several lines. Of the "clearest single words" with 20 points or more, about one in five is right. Put these leads in phrases and test them.
+- **Automatic reading**, one to two minutes for a whole page. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and for the same subject turning up on several lines. Of the "clearest single words" with 20 points or more, about one in five is right. Put these leads in phrases and test them.
 - **Automatic reading again, with your own sentences:** add `--phrases mine.txt`. This helps most on lines nobody has guessed. `--before "words"` carries on from words already read at the start of a line.
 - **Single gaps:** `python scripts/showthrough.py words work --line L4 --right 900 --left 810 --before "..." --after "..."`
 
 Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden. Once one line is read you know what the document is about: write new phrases for the lines around it.
 
 Don't settle on a subject because of one line. Until two or three lines are SUPPORTED and agree, keep other kinds of document in play.
+
+Know when to stop. On a page lit from behind the eye gets nearly everything: one closer look at each gap and one round of `test` are enough. On other pages, go on while each round adds words, and stop after two rounds that add none.
 
 ### 7. Test every wording the eye couldn't settle
 
@@ -120,7 +131,7 @@ Points are a relative score, not a percentage. Words printed in `[ ]` have littl
 
 "Possible, not proven" covers the whole phrase, so the whole phrase goes in brackets, however well one of its words fits your idea of the document.
 
-SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. The more versions you have tried, the larger the lead you should ask for.
+SUPPORTED is about the phrase as a whole. Strong words carry weak ones along, at the start of a line too, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. The more versions you have tried, the larger the lead you should ask for. After hundreds, one SUPPORTED line that no other line agrees with is a guess, and it goes in brackets.
 
 ### 8. Show the evidence
 
