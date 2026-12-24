@@ -554,15 +554,19 @@ class Language:
 
 
 def language_for(case, bias=None):
-    """The word list named in case.json, or the bundled Arabic one if the front text is Arabic."""
+    """The word list named in case.json, or the bundled Arabic one if the front text is Arabic.
+    That one is news and law, so it learns the tone of contracts and letters from bundled sentences,
+    and counts the user's own (`bias`) four times."""
     path = case.get("language")
     front = "".join(t for _, t in case.get("front_text", []))
     if path == "none" or (not path and front and not re.search("[\u0621-\u064a]", front)):
         return None
     if path and not Path(path).is_file():
         path = ASSETS / path
-    p = Path(path or ASSETS / "words_ar.npz")
-    return Language(p, bias) if p.is_file() else None
+    p, own = Path(path or ASSETS / "words_ar.npz"), (bias or []) * 4
+    if not path:
+        own += (ASSETS / "phrases_ar.txt").read_text("utf-8").splitlines()
+    return Language(p, own) if p.is_file() else None
 
 
 # ------------------------------------------------------------------ command: clean
@@ -659,6 +663,14 @@ def cmd_clean(a):
     write_image(out / "page.png", img)
     save_case(out, dict(page="page.png", source=Path(a.image).name, direction=a.direction))
     page = Page(out, fonts=False)
+    if a.rotate == "auto":              # a bent sheet: level its own printed lines too
+        shape, gain, rows = line_shape(page.darkness, np.ones_like(page.darkness))
+        if gain > 1.05 and rows > 3:
+            img = level(img, shape)
+            write_image(out / "page.png", img)
+            page.case["front_shape"] = shape
+            save_case(out, page.case)
+            page = Page(out, fonts=False)
     write_image(out / "enhanced.png", enhanced(page))
     pic = img.copy()
     bands = front_bands(page)
@@ -990,13 +1002,18 @@ def peaks(e, min_gap):
 
 
 def hidden_shape(page):
-    """How the hidden lines run across the page: five numbers for `bend` (slope, bow, how both change
+    side = slice(None, None, -1 if page.flipped else 1)
+    return line_shape(np.clip(page.g, 0, None)[:, side], page.vis[:, side])
+
+
+def line_shape(g, vis):
+    """How the lines run across a picture of ink: five numbers for `bend` (slope, bow, how both change
     down the page, skewed bow), how much sharper the lines get when levelled (1 = no better),
     and how far they stand out from the same page read at wrong slopes (below 3 = no even rows)."""
-    k = 380 / page.w
-    small = lambda a: cv2.resize(a[:, ::-1] if page.flipped else a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-    v = small(page.vis)
-    g = small(np.clip(page.g, 0, None) * page.vis) / np.maximum(v, 1e-3)
+    k = 380 / g.shape[1]
+    small = lambda a: cv2.resize(a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    v = small(vis)
+    g = small(g * vis) / np.maximum(v, 1e-3)
     y, x = np.nonzero(v > .5)
     some = np.random.default_rng(0).permutation(len(y))[:45000]     # plenty for a row profile, and quick
     y, x = y[some], x[some]
@@ -1067,9 +1084,10 @@ def cmd_lines(a):
     save_case(a.work, case)
     page = Page(a.work, fonts=False)
     q, gain, rows = hidden_shape(page)
-    if rows < 3 and gain < 1.5:
-        print(tr("Warning: the trace shows no evenly spaced rows. Most likely there is no hidden text here, or it is too faint to read. Lines listed below are probably paper grain",
-                 "تنبيه: لا تظهر في الأثر صفوف منتظمة. الأرجح أنه لا يوجد نص مخفي، أو أنه أخفت من أن يُقرأ. الأسطر المذكورة أدناه قد تكون من حبيبات الورق"))
+    grain = rows < 3 and gain < 1.5
+    if grain:
+        print(tr("Warning: the trace shows no evenly spaced rows. Most likely there is no hidden text here, or it is too faint to read. The lines marked in lines.png are probably paper grain",
+                 "تنبيه: لا تظهر في الأثر صفوف منتظمة. الأرجح أنه لا يوجد نص مخفي، أو أنه أخفت من أن يُقرأ. الأسطر المعلّمة في lines.png قد تكون من حبيبات الورق"))
     gain = 1. if a.keep_shape else gain
     if gain > 1.15:                 # the hidden sheet lies at its own angle, or bows: level its lines instead
         case.update(page="page_level.png", hidden_shape=q)
@@ -1115,7 +1133,8 @@ def cmd_lines(a):
         cv2.line(pic, (0, y), (pic.shape[1], y), (0, 140, 255), 1)
         label(pic, f"L{n}", 4, y - 4)
         how = tr("guessed from the spacing", "مقدَّر من تباعد الأسطر") if i in guessed else tr(f"strength {d[i] / top:4.2f}", f"القوة {d[i] / top:4.2f}")
-        print(tr(f"  L{n:<3} baseline y={y:<5} {how}", f"السطر L{n} عند الارتفاع {y}، {how}"))
+        if not grain:
+            print(tr(f"  L{n:<3} baseline y={y:<5} {how}", f"السطر L{n} عند الارتفاع {y}، {how}"))
     write_image(page.dir / "lines.png", pic)
     c, s2 = calibrate(page, lang)
     case["trace"] = dict(strength=round(c, 2), noise=round(s2, 2))
@@ -1217,9 +1236,11 @@ def evaluate(page, item, sentences, shuffles=12):
         return None
     other = [(f[0], l) for l in page.lines if l != item["line"]
              for f in [page.fit(item["text"], l, **lim)] if f]
+    b, u, shuf, unrel = max(other)[0] if other else 0., None, [], []
     words = item["text"].split()
-    shuf = []
-    if len(words) > 1:
+    # a phrase that already failed needs no more rivals, and most phrases fail here
+    failed = judge(own[0], b, 0., None) == "NOT supported"
+    if len(words) > 1 and not failed:
         for _ in range(shuffles):
             w = words[:]
             rng.shuffle(w)
@@ -1228,19 +1249,19 @@ def evaluate(page, item, sentences, shuffles=12):
                 if f:
                     shuf.append(f[0])
     size = page.drawer.width(item["text"])
-    unrel = []
-    for s in sentences:
+    for s in sentences if not failed else []:
         w = s.split()
         n = min(range(1, len(w) + 1), key=lambda k: abs(page.drawer.width(" ".join(w[:k])) - size))
         for l in (page.lines if anywhere else [item["line"]]):
             f = page.fit(" ".join(w[:n]), l, **lim)
             if f:
                 unrel.append(f[0])
-    b, u = max(other)[0] if other else 0., max(unrel) if unrel else 0.
+    if not failed:
+        u = max(unrel) if unrel else 0.
     res = dict(line=item["line"], text=item["text"], points=own[0], gap=own[1], words=own[2],
                best_other_line=round(b, 1), other_line=max(other)[1] if other else None,
-               best_unrelated=round(u, 1), best_shuffled=round(max(shuf), 1) if shuf else None)
-    res["verdict"] = judge(own[0], b, u, res["best_shuffled"])
+               best_unrelated=None if u is None else round(u, 1), best_shuffled=round(max(shuf), 1) if shuf else None)
+    res["verdict"] = judge(own[0], b, u or 0., res["best_shuffled"])
     res["marked"] = " ".join(w if s >= 10 else f"[{w}]" for w, _, _, s in own[2])
     res["setup"] = page.setup()
     return res
@@ -1271,18 +1292,21 @@ def cmd_test(a):
             print(tr(f"{it['line']:<8} doesn't fit in the space given: {it['text']}", f"لا تتسع المساحة لهذه العبارة: {it['text']}"))
             continue
         out.append(r)
-        sh = "-" if r["best_shuffled"] is None else f"{r['best_shuffled']:.0f}"
+        sh, un = ("-" if r[k] is None else f"{r[k]:.0f}" for k in ("best_shuffled", "best_unrelated"))
+        each = "  ".join(f"{w} {p:.0f}" for w, _, _, p in r["words"])
         if UI == "en":
-            print(f"{r['line']:<8} {r['points']:6.0f} | {r['best_other_line']:7.0f}     {r['best_unrelated']:8.0f}   {sh:>8}   | {r['verdict']}")
-            print(f"         {r['marked']}", flush=True)
+            print(f"{r['line']:<8} {r['points']:6.0f} | {r['best_other_line']:7.0f}     {un:>8}   {sh:>8}   | {r['verdict']}")
+            print(f"         {r['marked']}")
+            print(f"         x={r['words'][0][1]} to {r['words'][-1][2]}, points: {each}", flush=True)
         else:
             print(f"السطر {r['line']}: {verdict_name(r['verdict'])}، النقاط {r['points']:.0f}")
             print(f"    {r['marked']}")
-            print(f"    للمقارنة: على سطر آخر \u200e{r['best_other_line']:.0f}، جملة لا صلة لها \u200e{r['best_unrelated']:.0f}، "
-                  f"الكلمات بعد خلطها \u200e{sh}", flush=True)
+            print(f"    للمقارنة: على سطر آخر \u200e{r['best_other_line']:.0f}، جملة لا صلة لها \u200e{un}، "
+                  f"الكلمات بعد خلطها \u200e{sh}")
+            print(f"    الموضع من {r['words'][0][1]} إلى {r['words'][-1][2]}، نقاط كل كلمة: {each}", flush=True)
     dst = page.dir / (a.save or "results.json")
     dst.write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
-    print(tr(f"\n[ ] marks a word with little visible support of its own. Saved to {dst}", f"\nالكلمات بين معقوفين ضعيفة الأثر بمفردها. حُفظت النتائج في: {dst}"))
+    print(tr(f"\n[ ] marks a word with little visible support of its own, - a rival not needed because the phrase already failed. Saved to {dst}", f"\nالكلمات بين معقوفين ضعيفة الأثر بمفردها، والعلامة - تعني مقارنة لم تلزم لأن العبارة لم تنجح أصلاً. حُفظت النتائج في: {dst}"))
 
 
 # ------------------------------------------------------------------ command: words
@@ -1397,16 +1421,18 @@ def score_vocabulary(page, lines, words, n=14):
     return out, width
 
 
-def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=2, end_slack=8, n=30):
-    """Beam search over word sequences between two columns."""
+def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=2, end_slack=8, n=30, start_slack=6, before=()):
+    """Beam search over word sequences between two columns, each known only to within its slack."""
+    a0, b0 = ([0, 0] + list(before))[-2:]
     size = page.w
     slots, order = [[] for _ in range(size + 80)], itertools.count()      # order settles ties
-    for r in range(start - 6, start + 7):
-        slots[r + gap].append((-.15 * abs(r - start), next(order), 0., 0, 0, None))
+    first = min(start + start_slack, size - 1)
+    for r in range(max(start - start_slack, 0), first + 1):
+        slots[r + gap].append((-.9 * abs(r - start) / start_slack, next(order), 0., a0, b0, None))
     rows = np.arange(len(width))
     word = np.repeat(ids, 3)
     prior = np.log(lang.p1[word])
-    for r in range(start + 6, stop + 4, -1):
+    for r in range(first, stop - end_slack, -1):
         pool = [(h[0] - .4 * abs(g - gap), h) for g in range(max(1, gap - tol), gap + tol + 1) for h in slots[r + g]]
         if not pool:
             continue
@@ -1447,13 +1473,13 @@ def decode(page, lang, s, width, ids, start, stop, gap, weight=1., keep=30, tol=
     for sc, h in done:
         words, g = [], h
         while g[5]:
-            words.append(lang.words[g[4]])
+            words.append((lang.words[g[4]], g[2] - g[5][2]))
             g = g[5]
         words.reverse()
-        text = " ".join(words)
+        text = " ".join(w for w, _ in words)
         if text not in seen:
             seen.add(text)
-            out.append((sc, h[2], text))
+            out.append((sc, h[2], text, [round(p) for _, p in words]))
             if len(out) >= n:
                 break
     return out
@@ -1473,22 +1499,31 @@ def cmd_read(a):
     pool = [i for i in range(1, min(a.vocab, lang.size))] + list(range(lang.size, len(lang.words)))
     font = page.drawer.fonts[0]
     pool = [i for i in pool if font.covers(lang.words[i]) and page.drawer.width(lang.words[i]) >= 5]
-    points = {}
+    points, before = {}, lang.ids(a.before) if a.before else ()
     for i, k in enumerate(names):
         if i % 6 == 0:                  # six lines at a time share the work and still fit in memory
             points, width = score_vocabulary(page, names[i:i + 6], [lang.words[j] for j in pool])
         rows, seen = [], set()
         for gap in [int(g) for g in a.gaps.split(",")]:
-            rows += decode(page, lang, points[k], width, np.array(pool), start, stop, gap, a.weight)
+            # the measured margins are rough, and lines may begin with a number or end early
+            rows += decode(page, lang, points[k], width, np.array(pool), start, stop, gap, a.weight, before=before,
+                           start_slack=40 if a.right is None else 6, end_slack=40 if a.left is None else 8)
         rows.sort(key=lambda t: -t[0])
         print(tr(f"Best automatic readings of {k} (points = fit to the trace alone)", f"أفضل القراءات الآلية للسطر {k} (النقاط تقيس التطابق مع الأثر)"))
-        for _, ac, t in rows:
+        for _, ac, t, each in rows:
             if t in seen:
                 continue
             seen.add(t)
             print(tr(f"  {ac:6.0f}  {t}", f"  النقاط {ac:.0f}: {t}"), flush=True)
             if len(seen) >= a.top:
                 break
+        strong = {}
+        for *_, t, each in rows[:12]:
+            for w, p in zip(t.split(), each):
+                strong[w] = max(strong.get(w, 0), p)
+        strong = sorted(((p, w) for w, p in strong.items() if p >= 15 and len(w) > 3), reverse=True)[:8]
+        if strong:
+            print(tr("  clearest single words: ", "  أوضح الكلمات منفردة: ") + "  ".join(f"{w} {p}" for p, w in strong), flush=True)
         if not seen:
             print(tr("  nothing fitted between those edges", "  لا توجد قراءة مناسبة بين هذين الحدّين"))
     print(tr("Leads only: on badly hidden lines this produces fluent nonsense. Put anything promising through `test`.", "هذه اقتراحات لا نتائج: قد تكون الجملة سليمة لغوياً وغير موجودة في الصفحة. اختبرها بالأمر test"))
@@ -1619,11 +1654,12 @@ def main(argv=None):
     q.add_argument("--line", required=True, help=tr("one line, several like L4,L7, or all", "سطر واحد، أو عدة أسطر مثل L4,L7، أو all لكل الأسطر"))
     q.add_argument("--right", type=int, help=tr("x where the text starts (default: text margin)", "موضع بداية النص"))
     q.add_argument("--left", type=int, help=tr("x where the text ends (default: text margin)", "موضع نهاية النص"))
+    q.add_argument("--before", help=tr("words already read just before --right, to carry on from them", "كلمات قُرئت قبل --right مباشرة لمتابعة القراءة بعدها"))
     q.add_argument("--gaps", default="3,5,7", help=tr("word spacings to try, in half pixels (each also covers +-2)", "المسافات المجرّبة بين الكلمات"))
     q.add_argument("--vocab", type=int, default=30000, help=tr("how many of the most common words to try", "عدد الكلمات الشائعة المستخدمة"))
     q.add_argument("--phrases", help=tr("file of phrases typical for this kind of document", "ملف عبارات شائعة في هذا النوع من الوثائق"))
-    q.add_argument("--weight", type=float, default=1.)
-    q.add_argument("--top", type=int, default=8)
+    q.add_argument("--weight", type=float, default=2.)
+    q.add_argument("--top", type=int, default=5)
     q.set_defaults(run=cmd_read)
 
     q = sub.add_parser("picture", help=tr("draw the trace with the matching wording underneath", "صورة تقارن الأثر بالكلمات المطابقة"))
