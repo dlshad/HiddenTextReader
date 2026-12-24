@@ -25,7 +25,7 @@ Run commands from the skill folder. Keep one work folder per document, outside t
 python scripts/showthrough.py clean photo.jpg --out work --direction rtl
 ```
 
-If the page edges are not straight and parallel to the photo's edges, pass the page's corners, in pixels of the original photo, with `--corners x,y x,y x,y x,y` (top-left, top-right, bottom-right, bottom-left). Later steps fail on a page left at an angle. If a corner is hidden, cut off or bent, or the lower sheet sticks out, pick four points on the front sheet that frame its text squarely instead: the two ends of its first line, and the same distance from the margin at its last line. Check in `work/page.png` that the front lines run level. Use `--direction ltr` for Latin and other left-to-right scripts.
+If the page edges are not straight and parallel to the photo's edges, pass the page's corners, in pixels of the original photo, with `--corners x,y x,y x,y x,y` (top-left, top-right, bottom-right, bottom-left). Later steps fail on a page left at an angle. If a corner is hidden, cut off or bent, or the lower sheet sticks out, pick four points that frame the front text squarely instead, from its title down to its footer, and add `--room 15` to keep 15 % more on every side. Without it the page is cut at the four points. Check in `work/page.png` that the front lines run level and nothing printed is cut off. Use `--direction ltr` for Latin and other left-to-right scripts.
 
 ### 2. Read what the eye can read
 
@@ -38,9 +38,11 @@ Open every `look_N.png`: the trace is black, the front print light blue. If the 
 Write down each hidden line you can read, top to bottom. A photo lit from behind can often be read almost completely this way, with names and numbers the tests below can't settle.
 
 - Read letters, not sentences. A word is read when you can see most of its letters in the picture. A word you only expect there goes in brackets.
+- A word partly under front print is also read, without brackets, when the letters you do see, its length and the words around it leave only one word it could be. This doesn't hold for names, numbers, dates and amounts: those need their own letters, because the sentence can't tell you which one it is.
 - The eye decides for words it can see letter by letter. Such a word is read, without brackets, even if a later `test` is lukewarm about it.
-- Go back to hard words with a closer view before giving up on them, and check every number digit by digit.
-- Black specks with no letter shapes are paper grain. If that is all there is, nothing has been read.
+- Go back to hard words with a closer view before giving up on them, and check every number digit by digit. `--plain` shows the same place without colouring the front print, which helps where hidden letters touch or run under it.
+- Black specks with no letter shapes are paper grain. If that is all there is, nothing has been read. Trust the picture over `lines` and `read` here: they name lines and words on a blank sheet too, and on a thumb or a crease.
+- Look at the foot of the page as well. A small footer often shows there.
 - Titles, signature lines and other short or larger text can only be read here, because the tests below need whole lines in the body size.
 
 Steps 3 to 7 are for what the eye can't settle: smudged lines, words half under front print. If the eye has read the page, go straight to the report. If it shows rows of smudges, carry on.
@@ -54,7 +56,7 @@ F3: the words of that printed line exactly as they appear
 F4: the next one
 ```
 
-The tool learns letter widths from this, so accuracy matters more than quantity. Use at least four or five full body lines. Leave out handwriting, titles in a different size, and lines you can't read with certainty.
+The tool learns letter widths from this, so accuracy matters more than quantity. Use at least four or five full body lines. Leave out handwriting, titles in a different size, and lines you can't read with certainty. Short lines may have no F number, so match each number to its words in the picture.
 
 ### 4. Match the font
 
@@ -62,7 +64,7 @@ The tool learns letter widths from this, so accuracy matters more than quantity.
 python scripts/showthrough.py fontfit work --text front.txt
 ```
 
-Likeness above about 0.80 is good. Below 0.65, check the transcription first, then try other fonts with `--fonts file.ttf ...`. If it stays below, don't rely on `test`.
+Likeness above about 0.80 is good. Below 0.65, check the transcription first and start again from `clean`, then try other fonts with `--fonts file.ttf ...`. If it stays below, don't rely on `test`: it rejects correct wording.
 
 This step may resize `work/page.png`. Positions you noted before it, margins included, no longer hold.
 
@@ -74,18 +76,18 @@ python scripts/showthrough.py lines work
 
 This reports whether the text is on a separate sheet or on the back, and labels lines L1, L2 and so on. The hidden sheet rarely lies exactly straight under the front one, so its lines are levelled first when that makes them sharper. The new picture is `work/page_level.png`, and `look` shows it too: look again, since rows of smudges can turn into words.
 
-View `work/lines.png`. Real lines are evenly spaced. Remove labels that break the spacing or only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. A few pixels matter. If `margins` there covers the whole page, set it to where the hidden text starts and ends.
+View `work/lines.png`. Real lines are evenly spaced. Remove labels that break the spacing or only sit on the edges of front print, and add missed lines, by editing `lines` in `work/case.json`. A few pixels matter. Labels "guessed from the spacing" are usually short last lines of a paragraph. If `margins` there covers the whole page, set it to where the hidden text starts and ends.
 
 - If it warns that the trace shows no evenly spaced rows and `look` shows only grain, stop. Report that nothing can be read.
 - If it can't tell which way round the text is, try your phrases with `--side separate` and with `--side back`.
 
 ### 6. Get candidate wording
 
-Use all three sources. They fail in different ways. On a page lit only from the front, finding the wording is the hard part: the right words nearly always win in `test` once you try them.
+Use several sources. They fail in different ways. On a page lit only from the front, finding the wording is the hard part: the right words nearly always win in `test` once you try them.
 
-- **Your knowledge of the document type.** Work out what this kind of document normally says and write many specific phrases. Prefix them with `?:` and `test` will find the line each fits best. This is usually the most productive source.
+- **Your knowledge of the document type, in bulk.** Write 200 to 300 whole sentences that documents of a few likely kinds would contain, one per line without line names, and run `python scripts/showthrough.py rank work mine.txt`. In well under a minute it lists, for every line, the phrases that start at the margin and fit best for their width. Most lists show nonsense: look for the same subject coming up on several lines, and for leads above 3 with four or more words. Then write 50 to 100 new sentences on that subject, in different wordings for each line, and rank again. Keep going until nothing new turns up. This is the most productive source on photos lit from the front.
 - **Automatic reading**, about 15 seconds per line: `python scripts/showthrough.py read work --line all`. Run it in the background while you write phrases. Most of it is wrong. Look for two or three neighbouring words that make sense for this kind of document, and for the same subject turning up on several lines. Of the "clearest single words" with 20 points or more, about one in five is right. Put these leads in phrases and test them.
-- **Automatic reading again, with your own sentences.** Once you have an idea of the document type, write 100 to 200 sentences such a document would contain, one per line, and add `--phrases mine.txt`. This helps most on lines nobody has guessed. `--before "words"` carries on from words already read at the start of a line.
+- **Automatic reading again, with your own sentences:** add `--phrases mine.txt`. This helps most on lines nobody has guessed. `--before "words"` carries on from words already read at the start of a line.
 - **Single gaps:** `python scripts/showthrough.py words work --line L4 --right 900 --left 810 --before "..." --after "..."`
 
 Then grow a phrase that works, one word at a time in both directions. A correct word usually adds 10 points or more. If the total falls, the word is wrong or hidden. Once one line is read you know what the document is about: write new phrases for the lines around it.
@@ -111,11 +113,11 @@ python scripts/showthrough.py test work phrases.txt
 | possible, not proven | Better than its rivals, but not clearly | As a possibility, in brackets |
 | NOT supported | No better than chance | Leave it out |
 
-Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase. The line under each verdict gives the phrase's place on the page and the points of every word. A `-` for unrelated sentences means the phrase had already failed against another line.
+Points are a relative score, not a percentage. Words printed in `[ ]` have little visible support of their own, even inside a supported phrase. The line under each verdict gives the phrase's place on the page and the points of every word. On the back of a page these places count from the other side than in `look`. A `-` for unrelated sentences means the phrase had already failed against another line.
 
 "Possible, not proven" covers the whole phrase, so the whole phrase goes in brackets, however well one of its words fits your idea of the document.
 
-SUPPORTED is about the phrase as a whole. A strong start carries weak words along, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within a few points, the picture can't decide between them, so put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. The more versions you have tried, the larger the lead you should ask for.
+SUPPORTED is about the phrase as a whole. A strong start carries weak words along, so before you report a phrase, test it again with each doubtful word swapped for one of the same length that would also make sense there: another verb ending, another number, name or month. If a rival comes within about 4 points, `test` can't decide between them. Compare them by eye with `python scripts/showthrough.py picture work`, which draws the tested words right under the trace. If you can't tell either, put the word in brackets. Numbers, dates and weekdays nearly always end that way unless the eye can read them. The more versions you have tried, the larger the lead you should ask for.
 
 ### 8. Show the evidence
 
@@ -139,6 +141,6 @@ Someone may quote the result as fact, so the text itself has to show what is sol
 - Lines almost fully covered by front print stay unreadable. Report them that way.
 - If the hidden page uses a different font from the front, pass likely fonts to `fontfit` and compare the scores of a phrase you are confident about, such as a standard heading.
 
-For another language, `clean`, `fontfit`, `lines`, `test` and `picture` work as they are, given a font with the right letters. `read` and `words` need a word list: see `scripts/build_words.py`. Set `"language": "none"` in `case.json` for Persian, Kurdish or Urdu until you have one, because the bundled list is Arabic.
+For another language, `clean`, `fontfit`, `lines`, `rank`, `test` and `picture` work as they are, given a font with the right letters. `read` and `words` need a word list: see `scripts/build_words.py`. Set `"language": "none"` in `case.json` for Persian, Kurdish or Urdu until you have one, because the bundled list is Arabic.
 
 `python scripts/selftest.py` checks the installation in about three minutes. `scripts/make_example.py` makes a practice page with known hidden text. `references/method.md` explains the scoring, the settings and the test results. Read it before changing any numbers.

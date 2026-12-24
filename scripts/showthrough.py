@@ -477,6 +477,32 @@ class Page:
                 p = int(back[2 * i - 1][g, r])
         return round(total, 1), int(gaps[g]) * 2, pos[::-1]
 
+    def openings(self, text, line, right, tol=2, even=.3):
+        """Points of every opening of a phrase in one pass: [(end column, points)], `fit` without the places."""
+        size, gaps, out = self.w + 40, np.arange(3, 13), []
+        e = np.full((len(gaps), size), -1e9, np.float32)
+        a, b = sorted((self.col(right[0]), self.col(right[1])))
+        e[:, max(a, 0):max(min(b, size - 1), 0) + 1] = 0
+        for word in text.split():
+            le = np.full_like(e, -1e9)
+            for (w, s), (_, penalty) in zip(self.word(word, line), STRETCH):
+                n = min(len(s), size - w - PAD)
+                if n > 0:
+                    here = le[:, PAD:PAD + n]
+                    np.maximum(here, e[:, w + PAD:w + PAD + n] + s[:n] - penalty, out=here)
+            g, c = np.unravel_index(int(le.argmax()), le.shape)
+            if le[g, c] < -1e8:
+                break
+            out.append((int(c), float(le[g, c])))
+            best = le.copy()
+            for d in range(1, tol + 1):
+                np.maximum(best[:, :-d], le[:, d:] - even * d * d, out=best[:, :-d])
+                np.maximum(best[:, d:], le[:, :-d] - even * d * d, out=best[:, d:])
+            e = np.full_like(e, -1e9)
+            for i, gap in enumerate(gaps):
+                e[i, :size - gap] = best[i, gap:]
+        return out
+
 
 # ------------------------------------------------------------------ word statistics
 class Language:
@@ -647,12 +673,15 @@ def cmd_clean(a):
     out.mkdir(parents=True, exist_ok=True)
     if a.corners:
         p = np.float32([[float(v) for v in c.split(",")] for c in a.corners])
-        p += .01 * (p.mean(0) - p)      # just inside the paper, so no strip of the desk gets in
+        if not a.room:
+            p += .01 * (p.mean(0) - p)  # just inside the paper, so no strip of the desk gets in
         d = lambda i, j: float(np.linalg.norm(p[i] - p[j]))
         w, h = max(d(0, 1), d(3, 2)), max(d(0, 3), d(1, 2))
+        room = a.room / 100
+        x, y = a.width * room / (1 + 2 * room), a.width * h / w * room / (1 + 2 * room)
         W, H = a.width, int(a.width * h / w)
-        m = cv2.getPerspectiveTransform(p, np.float32([[0, 0], [W, 0], [W, H], [0, H]]))
-        img = cv2.warpPerspective(img, m, (W, H), flags=cv2.INTER_CUBIC)
+        m = cv2.getPerspectiveTransform(p, np.float32([[x, y], [W - x, y], [W - x, H - y], [x, H - y]]))
+        img = cv2.warpPerspective(img, m, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     k = a.width / img.shape[1]
     if abs(k - 1) > .01:
         img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
@@ -708,10 +737,18 @@ def eye_view(page, soft=1.):
     return (g * (1 - m) + np.float32((255, 200, 120)) * m).astype(np.uint8)
 
 
+def plain_view(page):
+    """The page without a mask or colours: trace in mid grey, front print in black."""
+    dark = cv2.GaussianBlur(-page.view, (0, 0), .8)
+    low, deep = np.percentile(dark[page.ink == 0], [30, 99.5])
+    v = np.clip(1 - .55 * (dark - low) / max(deep - low, 1), 0, 1)
+    return cv2.cvtColor((255 * v).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+
+
 def cmd_look(a):
     page = Page(a.work, fonts=False)
     back = page.on_back if a.side == "auto" else a.side == "back"
-    pic = eye_view(page, max(a.soft, .3))
+    pic = plain_view(page) if a.plain else eye_view(page, max(a.soft, .3))
     left, right = a.cols or (0, pic.shape[1])
     pic = pic[:, left:right]
     top, end = a.rows or (0, pic.shape[0])
@@ -735,11 +772,11 @@ def cmd_look(a):
 
 
 # ------------------------------------------------------------------ command: fontfit
-def split_words(page, text, base):
+def split_words(page, text, base, level=.3):
     """Pair each printed word on a front line with its left and right edge."""
     b = int(base / 2)
     d = page.darkness[max(0, b - 20):b + 14]
-    m = (d > .3 * np.percentile(page.darkness, 99.5)).sum(0) > 0
+    m = (d > level * np.percentile(page.darkness, 99.5)).sum(0) > 0
     xs = np.where(m)[0]
     if not len(xs):
         return []
@@ -757,6 +794,24 @@ def split_words(page, text, base):
     if not page.ltr:
         groups = groups[::-1]
     return list(zip(words, groups))
+
+
+def split_rows(page, rows, fonts):
+    """Words of all front lines with their edges: [(word, edges, baseline)]. A strong trace glues printed words
+    together, so each line is cut at the darkness where word widths agree best with the fonts."""
+    good, rest = [], []
+    for b, t in rows:
+        best = (-1., [])
+        for level in (.3, .45, .6):
+            cut = [(w, e, b) for w, e in split_words(page, t, b, level) if e[1] - e[0] > 6 and all(f.covers(w) for f in fonts)]
+            if len(cut) < 4:            # too few to judge
+                rest += cut if level == .3 else []
+                continue
+            drawn = np.mean([[sum(g[1] for g in f.shape(w)) for w, _, _ in cut] for f in fonts], axis=0)
+            best = max(best, (float(np.corrcoef(drawn, [r - l for _, (l, r), _ in cut])[0, 1]), cut), key=lambda q: q[0])
+        good += best[1] if best[0] > .9 else []
+        rest += best[1] if best[0] <= .9 else []
+    return good if len(good) >= 12 else good + rest
 
 
 def fit_widths(font, data, lam=150.):
@@ -880,12 +935,8 @@ def cmd_fontfit(a):
     if not fonts:
         sys.exit(tr("None of the fonts has every letter used in the front text. Pass one with --fonts", "لا يحتوي أي خط من الخطوط المتاحة على كل حروف النص. حدّد خطاً آخر بالخيار --fonts"))
 
-    def words():                    # words with punctuation a font lacks are split off but not measured
-        return [(w, e, b) for b, t in rows for w, e in split_words(page, t, b)
-                if e[1] - e[0] > 6 and all(f.covers(w) for f in fonts)]
-
     # rough fit, then rescale the page so letters have the size the matcher expects
-    data = words()
+    data = split_rows(page, rows, fonts)
     if len(data) < 12:
         sys.exit(tr("Too few front words could be separated. Add more front lines, or check their F numbers", "عدد الكلمات التي أمكن فصلها قليل. أضف أسطراً أخرى أو راجع أرقامها"))
     ranked = []
@@ -912,7 +963,7 @@ def cmd_fontfit(a):
         save_case(a.work, case)
         page = Page(a.work, fonts=False)
         print(tr(f"Resized the page by {k:.2f} so the letters have the size the matcher expects", f"غُيّر حجم الصفحة بنسبة {k:.2f} لتناسب الحروف المقاس المطلوب"))
-        data = words()
+        data = split_rows(page, rows, fonts)
         for _, f in ranked:
             fit_widths(f, [(w, e) for w, e, _ in data])
 
@@ -942,7 +993,7 @@ def cmd_fontfit(a):
             print(tr(f"Removed leftover tilt (up to {abs(slope).max() * page.w:.1f} px at the margins)", f"أُزيل ميلان متبقٍّ يصل إلى {abs(slope).max() * page.w:.1f} بكسل عند الهوامش"))
         rows = [(float(co[i]) if (np.array([o[0] for o in off]) == i).any() else rows[i][0], rows[i][1])
                 for i in range(n)]
-        data = words()
+        data = split_rows(page, rows, fonts)
 
     # careful fit of the best few fonts
     done = []
@@ -953,6 +1004,9 @@ def cmd_fontfit(a):
         done.append((s, f))
         print(tr(f"  {f.path.name:<48} likeness to the front print {s:.3f}", f"التشابه {s:.3f}  {f.path.stem}"), flush=True)
     done.sort(key=lambda t: -t[0])
+    if done[0][0] < .65:
+        print(tr("Warning: the font doesn't match, so `test` can't be trusted yet. Check front.txt against front_lines.png, keep only lines whose words stand clearly apart, and start again from clean",
+                 "تنبيه: الخط غير مطابق، ولا يمكن الاعتماد على test بعد. راجع نص الوجه الأمامي، وأبقِ الأسطر الواضحة فقط، ثم أعد العمل بدءاً من clean"))
     keep = [f for s, f in done[:a.keep] if s > done[0][0] - .08]
     case["fonts"] = [f.to_json(a.work) for f in keep]
     case["front_text"] = [[round(b, 1), t] for b, t in rows]
@@ -1066,12 +1120,15 @@ def fill_gaps(rows):
     steps = np.diff(rows)
     if len(steps) < 5:
         return []
-    step = float(np.median(steps))
-    out = []
-    for i, d in zip(rows, steps):
-        n = int(round(d / step))
-        if 2 <= n <= 3 and abs(d - n * step) < .12 * n * step:
-            out += [int(round(i + d * k / n)) for k in range(1, n)]
+    usual, out = float(np.median(steps)), []
+    # when most short second lines are missed, the usual gap is really two steps
+    half = [d for d in steps if .42 * usual <= d <= .58 * usual]
+    for step in [usual] + ([float(np.median(half))] if len(half) > 1 else []):
+        for i, d in zip(rows, steps):
+            n = int(round(d / step))
+            if 2 <= n <= 3 and abs(d - n * step) < .12 * n * step:
+                new = [int(round(i + d * k / n)) for k in range(1, n)]
+                out += [v for v in new if all(abs(v - o) > .3 * step for o in out)]
     return out
 
 
@@ -1309,6 +1366,49 @@ def cmd_test(a):
     print(tr(f"\n[ ] marks a word with little visible support of its own, - a rival not needed because the phrase already failed. Saved to {dst}", f"\nالكلمات بين معقوفين ضعيفة الأثر بمفردها، والعلامة - تعني مقارنة لم تلزم لأن العبارة لم تنجح أصلاً. حُفظت النتائج في: {dst}"))
 
 
+# ------------------------------------------------------------------ command: rank
+def cmd_rank(a):
+    """Many phrases against every line, each compared with others of its own width."""
+    page = Page(a.work)
+    names = check_line(page, a, several=True)
+    rows = lambda src: [" ".join(s.split()) for s in Path(src).read_text("utf-8-sig").splitlines() if s.strip() and s[0] != "#"]
+    able = lambda s: all(page.drawer.able(core(w)) for w in s.split())
+    given = list(dict.fromkeys(rows(a.phrases)))
+    mine = [s for s in given if able(s)]
+    if len(mine) < len(given):
+        print(tr(f"{len(given) - len(mine)} of {len(given)} phrases left out, the fonts lack some of their characters. Give fontfit a font that has them",
+                 f"استُبعدت {len(given) - len(mine)} من {len(given)} عبارة لأن الخطوط المستخدمة تنقصها بعض حروفها. حدّد لخطوة fontfit خطاً يحتويها"))
+    others = [s for s in rows(CONTROLS) if able(s)]
+    if not mine or len(mine) + len(others) < 20:
+        sys.exit(tr("Too few phrases to compare. Write at least 20", "العبارات قليلة ولا تكفي للمقارنة. اكتب 20 على الأقل"))
+    m = page.case.get("margins", [60, page.w * 2 - 60])
+    x = a.right if a.right is not None else m[0] if page.flipped else m[1]
+    slack = 80 if a.right is None else 12
+    for k in names:
+        found = {s: page.openings(s, k, (x - slack, x + slack)) for s in dict.fromkeys(mine + others)}
+        ends, pts = np.array([o for f in found.values() for o in f] or [(0, 0)]).T
+        best = []
+        for s in mine:
+            for n, (c, p) in enumerate(found[s], 1):
+                if n >= min(3, len(s.split())):
+                    near = pts[np.argsort(np.abs(ends - c))[:60]]
+                    best.append(((p - near.mean()) / (near.std() + 6), p, n, s))
+        print(tr(f"{k}   lead over phrases of the same width, points, words that fit | the rest of the phrase",
+                 f"السطر {k}: التفوق على عبارات بالعرض نفسه، ثم النقاط، ثم الكلمات المطابقة | بقية العبارة"))
+        seen, shown = set(), 0
+        for z, p, n, s in sorted(best, reverse=True):
+            w = s.split()
+            if s in seen or " ".join(w[:n]) in seen:
+                continue
+            seen |= {s, " ".join(w[:n])}
+            shown += 1
+            print(f"  {z:4.1f}  {p:4.0f}  {' '.join(w[:n])}" + (f" | {' '.join(w[n:])}" if w[n:] else ""), flush=True)
+            if shown >= a.top:
+                break
+    print(tr("Leads only: among hundreds of wrong phrases the best one reaches a lead of 3 to 5. Put anything promising through `test`.",
+             "هذه اقتراحات لا نتائج: أفضل عبارة خاطئة بين مئات العبارات يصل تفوقها إلى 3 أو 5. اختبر ما يبدو واعداً بالأمر test"))
+
+
 # ------------------------------------------------------------------ command: words
 def check_line(page, a, several=False):
     """Stop early when the line or its limits can't be used."""
@@ -1318,7 +1418,7 @@ def check_line(page, a, several=False):
     unknown = ", ".join(k for k in names if k not in page.lines)
     if unknown:
         sys.exit(tr(f"No line {unknown}. Line names: {', '.join(page.lines)}", f"لا يوجد سطر باسم {unknown}. أسماء الأسطر: {', '.join(page.lines)}"))
-    if any(x is not None and not 0 <= x <= page.w * 2 for x in (a.right, a.left)):
+    if any(x is not None and not 0 <= x <= page.w * 2 for x in (a.right, getattr(a, "left", None))):
         sys.exit(tr(f"--right and --left must be between 0 and {page.w * 2}", f"يجب أن تكون قيمتا --right و--left بين 0 و{page.w * 2}"))
     return names
 
@@ -1554,12 +1654,13 @@ def cmd_picture(a):
     x0, x1, strips = 0, view.shape[1], []
     font = page.drawer.fonts[0]
     soft = cv2.GaussianBlur(view, (0, 0), 1.7)
+    gain = a.gain or min(7.5, 150 / max(page.case.get("trace", {}).get("strength", 1), 1))
     for r in res:
         y = int(page.lines[r["line"]])
         c = np.full((80, x1 - x0), 0, np.float32)
         s, e = max(0, y - 52), min(view.shape[0], y + 28)
         c[s - (y - 52):s - (y - 52) + e - s] = soft[s:e, x0:x1]
-        top = cv2.cvtColor(np.clip(222 + a.gain * c, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+        top = cv2.cvtColor(np.clip(222 + gain * c, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
         low = np.full((76, x1 - x0, 3), 255, np.float32)
         good = [w for w in r["words"] if w[3] >= 10]
         weak = [w for w in r["words"] if w[3] < 10]
@@ -1600,6 +1701,7 @@ def main(argv=None):
     q.add_argument("--out", default="work")
     q.add_argument("--direction", choices=("rtl", "ltr"), default="rtl", help=tr("reading direction of the hidden text", "اتجاه النص: rtl للعربية وltr للإنجليزية"))
     q.add_argument("--corners", nargs=4, metavar="x,y", help=tr("page corners: top-left top-right bottom-right bottom-left", "زوايا الصفحة: أعلى اليسار، أعلى اليمين، أسفل اليمين، أسفل اليسار"))
+    q.add_argument("--room", type=float, default=0., metavar="PERCENT", help=tr("the corners frame the text, not the paper: keep this much more on every side (15 is usual)", "الزوايا تحيط بالنص لا بالورقة: أضف هذه النسبة من كل جهة (15 مناسبة غالباً)"))
     q.add_argument("--width", type=int, default=1500)
     q.add_argument("--rotate", default="auto", help=tr("degrees, or auto", "زاوية التدوير بالدرجات، أو auto"))
     q.set_defaults(run=cmd_clean)
@@ -1611,6 +1713,7 @@ def main(argv=None):
     q.add_argument("--cols", nargs=2, type=int, metavar=("x1", "x2"), help=tr("only this part of the width", "هذا الجزء من عرض الصفحة فقط"))
     q.add_argument("--zoom", type=float, default=1.5)
     q.add_argument("--soft", type=float, default=1., help=tr("more smooths a grainy trace (try 2)", "قيمة أكبر تنعّم الأثر المحبّب، جرّب 2"))
+    q.add_argument("--plain", action="store_true", help=tr("the photo itself with stronger contrast, front print not masked", "الصورة نفسها بتباين أقوى دون إخفاء نص الوجه الأمامي"))
     q.set_defaults(run=cmd_look)
 
     q = sub.add_parser("fontfit", help=tr("match stand-in fonts to the printed front text", "اختيار خطوط قريبة من خط الوجه الأمامي"))
@@ -1635,6 +1738,14 @@ def main(argv=None):
     q.add_argument("--controls", help=tr("file of ordinary unrelated sentences in the same language", "ملف جمل عادية للمقارنة"))
     q.add_argument("--save", help=tr("results file name (default results.json)", "اسم ملف النتائج"))
     q.set_defaults(run=cmd_test)
+
+    q = sub.add_parser("rank", help=tr("rank many phrases on every line, fast (leads only)", "ترتيب عبارات كثيرة على كل سطر بسرعة (اقتراحات فقط)"))
+    q.add_argument("work")
+    q.add_argument("phrases", help=tr("file of phrases, one per line, no line names", "ملف عبارات، عبارة في كل سطر دون أسماء الأسطر"))
+    q.add_argument("--line", default="all", help=tr("one line, several like L4,L7, or all", "سطر واحد، أو عدة أسطر مثل L4,L7، أو all لكل الأسطر"))
+    q.add_argument("--right", type=int, help=tr("x where the text starts (default: text margin)", "موضع بداية النص"))
+    q.add_argument("--top", type=int, default=5)
+    q.set_defaults(run=cmd_rank)
 
     q = sub.add_parser("words", help=tr("list words that fit one gap", "كلمات تناسب فراغاً واحداً"))
     q.add_argument("work")
@@ -1666,7 +1777,7 @@ def main(argv=None):
     q.add_argument("work")
     q.add_argument("--results", default="results.json")
     q.add_argument("--save", default="comparison.png")
-    q.add_argument("--gain", type=float, default=7.5)
+    q.add_argument("--gain", type=float, help=tr("contrast; follows the strength of the trace if left out", "شدة التباين، وتتبع قوة الأثر إن لم تُحدَّد"))
     q.add_argument("--supported-only", action="store_true")
     q.set_defaults(run=cmd_picture)
 
