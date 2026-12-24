@@ -762,12 +762,14 @@ def cmd_look(a):
         cut = cv2.resize(cut[:, ::-1] if back else cut, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
         for r in range(-(-y // 100) * 100, min(y + step, end), 100):
             label(cut, str(r), 2, (r - y) * zoom + 8, (0, 120, 0))
+        for x in range(-(-left // 100) * 100, left + pic.shape[1], 100):
+            label(cut, str(x), (left + pic.shape[1] - x if back else x - left) * zoom, 14, (160, 0, 160))
         n += 1
         write_image(page.dir / f"look_{n}.png", cut)
         if y + step >= end:
             break
         y += step - 90                                  # a line cut by one picture is whole in the next
-    print(tr(f"Wrote {page.dir/'look_1.png'} to look_{n}.png: hidden text in black, front print in light blue, green numbers are y positions.", f"حُفظت {n} صور: look_1.png وما بعدها. النص المخفي بالأسود، ونص الوجه الأمامي بالأزرق الفاتح، والأرقام الخضراء مواضع رأسية"))
+    print(tr(f"Wrote {page.dir/'look_1.png'} to look_{n}.png: hidden text in black, front print in light blue, green numbers are y positions, purple ones x positions.", f"حُفظت {n} صور: look_1.png وما بعدها. النص المخفي بالأسود، ونص الوجه الأمامي بالأزرق الفاتح، والأرقام الخضراء مواضع رأسية، والبنفسجية مواضع أفقية"))
     print(tr("If the black letters are mirrored, run it again with --side " + ("separate" if back else "back"), "إن ظهرت الحروف السوداء معكوسة فأعد التشغيل مع --side " + ("separate" if back else "back")))
 
 
@@ -809,6 +811,8 @@ def split_rows(page, rows, fonts):
                 continue
             drawn = np.mean([[sum(g[1] for g in f.shape(w)) for w, _, _ in cut] for f in fonts], axis=0)
             best = max(best, (float(np.corrcoef(drawn, [r - l for _, (l, r), _ in cut])[0, 1]), cut), key=lambda q: q[0])
+            if best[0] > .9:            # the usual cut is good enough
+                break
         good += best[1] if best[0] > .9 else []
         rest += best[1] if best[0] <= .9 else []
     return good if len(good) >= 12 else good + rest
@@ -1193,7 +1197,7 @@ def cmd_lines(a):
         if not grain:
             print(tr(f"  L{n:<3} baseline y={y:<5} {how}", f"السطر L{n} عند الارتفاع {y}، {how}"))
     write_image(page.dir / "lines.png", pic)
-    c, s2 = calibrate(page, lang)
+    c, s2 = calibrate(page, lang, [(i + UP) * 2 for i in keep if i not in guessed])
     case["trace"] = dict(strength=round(c, 2), noise=round(s2, 2))
     case["margins"] = margins(page)
     save_case(a.work, case)
@@ -1201,7 +1205,7 @@ def cmd_lines(a):
     print(tr(f"Check {page.dir/'lines.png'}. Edit 'lines' in case.json to add, move or remove a line.", f"راجع مواضع الأسطر في: {page.dir/'lines.png'}"))
 
 
-def calibrate(page, lang, n=160):
+def calibrate(page, lang, seen, n=160):
     """Estimate how dark the hidden print is and how noisy the paper is."""
     words = common_words(page, lang, n=n, lo=26, hi=80)
     win = [page.window(b) for b in page.lines.values()]
@@ -1223,7 +1227,7 @@ def calibrate(page, lang, n=160):
     # The luckiest matches overrate the strength. What the rows vary more than the paper between them,
     # against how much drawn text varies, gives it directly.
     def varies(top, end):
-        rows = [slice(max(0, int(b / 2) + top), int(b / 2) + end) for b in page.lines.values()]
+        rows = [slice(max(0, int(b / 2) + top), int(b / 2) + end) for b in seen]
         return sum(float((page.g[r] ** 2 * page.vis[r]).sum()) for r in rows) / max(sum(float(page.vis[r].sum()) for r in rows), 1)
     drawn = np.mean([(t[UP - 14:UP + 2] ** 2).sum() / (16 * (w + 4)) for x in words[:60] for w, t in [page.drawer.templates(x)[0]]])
     c = float(np.sqrt(max(varies(-14, 2) - varies(9, 14), 0) / drawn))
@@ -1384,8 +1388,12 @@ def cmd_rank(a):
     m = page.case.get("margins", [60, page.w * 2 - 60])
     x = a.right if a.right is not None else m[0] if page.flipped else m[1]
     slack = 80 if a.right is None else 12
+    plain = {s: " ".join(filter(None, map(core, s.split()))) for s in mine + others}
+    vocab = sorted({w for s in plain.values() for w in s.split()})
+    points, width = score_vocabulary(page, names, vocab)
     for k in names:
-        found = {s: page.openings(s, k, (x - slack, x + slack)) for s in dict.fromkeys(mine + others)}
+        page.cache = {(w, k): [(width[i * 3 + j], points[k][i * 3 + j].astype(np.float32) + STRETCH[j][1]) for j in range(3)] for i, w in enumerate(vocab)}
+        found = {s: page.openings(t, k, (x - slack, x + slack)) for s, t in plain.items()}
         ends, pts = np.array([o for f in found.values() for o in f] or [(0, 0)]).T
         best = []
         for s in mine:

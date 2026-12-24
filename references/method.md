@@ -23,24 +23,28 @@ A long phrase placed freely always finds some position that fits a little. So `t
 
 SUPPORTED needs at least 40 points, a lead of 40 over the best rival, and 1.8 times its score. These limits were set by hand during development, then checked on the practice pages below.
 
+## Ranking many phrases
+
+`rank` compares hundreds of phrases with every line at once. For each phrase it takes the words that fit from the margin on, and asks how far their points stand above those of other phrases of the same width. The other phrases are the rest of your list and the sentences in `assets/control_sentences.txt`, so a long list also makes a better comparison. Among hundreds of wrong phrases the best one still leads by 3 to 5, so `rank` only suggests. `test` decides.
+
 ## Test results
 
 Self-test pages have 10 hidden lines each. Every phrase was allowed to pick any line.
 
 | Page | True lines confirmed | Possible |
 |---|---|---|
-| Arabic, exact font not available | 7 of 10 | 1 |
-| Arabic, text on the back | 7 of 10 | 1 |
+| Arabic, exact font not available | 8 of 10 | 0 |
+| Arabic, text on the back | 8 of 10 | 1 |
 | Arabic, print half as dark | 6 of 10 | 2 |
-| Arabic, photographed at an angle | 8 of 10 | 2 |
-| English | 7 of 10 | 0 |
+| Arabic, photographed at an angle (earlier version) | 8 of 10 | 2 |
+| English | 7 of 10 | 2 |
 | Nothing hidden | 0 of 10 | 0 |
 
-False confirmations: none in 398 tries. Those were real legal phrases that were not on the page, tried on three pages. Six came out as "possible, not proven", which is why that verdict should stay in brackets.
+False confirmations: none in 768 tries on 36 phone photos of printed test pages, and none in 398 earlier tries. The earlier ones were real legal phrases that were not on the page, tried on three pages. Six came out as "possible, not proven", which is why that verdict should stay in brackets.
 
 Lines that fail are mostly the shortest ones and those almost fully covered by front print.
 
-Everything above was run on Linux with Python 3.13. A contributor also passed the self-test on Windows 11 with Python 3.14. macOS has not been tested. Persian, Kurdish and Turkish have not been tested.
+The table was last run on Windows 11 with Python 3.14, the earlier tests on Linux with Python 3.13. macOS has not been tested. Persian, Kurdish and Turkish have not been tested.
 
 ## Settings worth knowing
 
