@@ -1,0 +1,8 @@
+{
+  "name": "hidden-text-reader",
+  "description": "Reads faint text that shows through a printed page in a photo. Built for Arabic print.",
+  "author": { "name": "dlshad" },
+  "homepage": "https://github.com/dlshad/HiddenTextReader",
+  "license": "MIT",
+  "skills": ["./"]
+}

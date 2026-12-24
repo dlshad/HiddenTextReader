@@ -1,0 +1,12 @@
+{
+  "name": "hidden-text-reader",
+  "owner": { "name": "dlshad" },
+  "description": "Reads faint text that shows through a printed page in a photo. Built for Arabic print.",
+  "plugins": [
+    {
+      "name": "hidden-text-reader",
+      "source": "./",
+      "description": "Reads faint text that shows through a printed page in a photo. Built for Arabic print."
+    }
+  ]
+}
