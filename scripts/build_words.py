@@ -20,9 +20,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from showthrough import tr, utf8_output  # noqa: E402
+from showthrough import MARKS, tr, utf8_output  # noqa: E402
 
-MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")      # Arabic vowel marks and stretching line
 TOKEN = re.compile(r"[^\W\d_]+|[.!?\u061f:;\u061b\n]")
 BASE = 1 << 17
 
@@ -34,10 +33,10 @@ def texts(paths, field):
             for b in pq.ParquetFile(p).iter_batches(4000, columns=[field]):
                 yield from (s for s in b.column(0).to_pylist() if s)
         elif p.endswith(".jsonl"):
-            for row in open(p, encoding="utf-8"):
+            for row in open(p, encoding="utf-8-sig"):
                 yield json.loads(row).get(field) or ""
         else:
-            yield Path(p).read_text("utf-8", errors="ignore")
+            yield Path(p).read_text("utf-8-sig", errors="ignore")
 
 
 def pack(keys, counts):
